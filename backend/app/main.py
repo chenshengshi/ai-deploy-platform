@@ -1449,7 +1449,29 @@ def deploy(item_id: str, body: DeployIn, db: Session = Depends(get_db), user: Us
         invalid = [line for line in env_text.splitlines() if line.strip() and not line.lstrip().startswith("#") and "=" not in line]
         if invalid:
             raise HTTPException(400, "环境变量格式应为 KEY=VALUE，每行一项")
-        project.env_text_encrypted = encrypt(env_text.strip() + "\n" if env_text.strip() else "")
+        legacy_modes = {}
+        kept_lines = []
+        for line in env_text.splitlines():
+            if "=" in line and not line.lstrip().startswith("#"):
+                key, value = line.split("=", 1)
+                key = key.strip()
+                if key in {"YUNZHOU_MYSQL_MODE", "YUNZHOU_REDIS_MODE", "YUNZHOU_POSTGRES_MODE"}:
+                    legacy_modes[key.removeprefix("YUNZHOU_").removesuffix("_MODE").lower()] = value.strip()
+                    continue
+            kept_lines.append(line)
+        if legacy_modes:
+            policy = dict(project.integration_policy)
+            for service, mode in legacy_modes.items():
+                policy[service] = "external" if mode.lower() == "external" else "managed"
+            project.integration_policy_json = json.dumps(policy, ensure_ascii=False)
+        cleaned_env = "\n".join(kept_lines).strip()
+        project.env_text_encrypted = encrypt(cleaned_env + "\n" if cleaned_env else "")
+    if "integration_modes" in submitted and body.integration_modes is not None:
+        policy = dict(project.integration_policy)
+        for service in ("mysql", "redis", "postgres"):
+            if service in body.integration_modes:
+                policy[service] = "external" if str(body.integration_modes[service]).lower() == "external" else "managed"
+        project.integration_policy_json = json.dumps(policy, ensure_ascii=False)
     for field in (
         "name", "domain", "container_port", "host_port", "load_balance_enabled",
         "replica_count", "load_balance_strategy", "deployment_mode", "release_strategy",

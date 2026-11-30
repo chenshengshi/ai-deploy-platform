@@ -6,7 +6,7 @@ import shlex
 import yaml
 
 from ..config import decrypt
-from .integration_environment import canonical_integration_values
+from .integration_environment import environment_with_integration_policy
 from .integrations import data_service_names, environment_values
 from .runtime_policy import data_compose_project
 from ..models import DeploymentSettings, Node, Project
@@ -102,7 +102,7 @@ def start_project_data_services(
         if not isinstance(data_services, dict):
             data_services = {}
         allowed_services = set(data_services)
-        user_values = canonical_integration_values(environment_values(decrypt(project.env_text_encrypted) or ""))
+        user_values = environment_with_integration_policy(project, decrypt(project.env_text_encrypted) or "")
         external_modes = {
             "mysql": user_values.get("YUNZHOU_MYSQL_MODE", "managed").lower() == "external",
             "redis": user_values.get("YUNZHOU_REDIS_MODE", "managed").lower() == "external",

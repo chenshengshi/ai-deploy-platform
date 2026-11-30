@@ -3352,6 +3352,7 @@ function ProjectDetail({
     [hostPort, setHostPort] = useState(Number(project.host_port) > 0 ? project.host_port : ""),
     [envText, setEnvText] = useState(""),
     [managedEnvText, setManagedEnvText] = useState(""),
+    [integrationModes, setIntegrationModes] = useState({}),
     [deploymentMode, setDeploymentMode] = useState(project.deployment_mode || "managed_fresh"),
     [releaseStrategy, setReleaseStrategy] = useState(project.release_strategy || "auto"),
     [sourceAnalysis] = useState(project.initial_analysis || null),
@@ -3537,6 +3538,7 @@ function ProjectDetail({
         setContainerPort((current) => current || latestSuccessful?.deployment_plan?.container_port || "");
         setEnvText(environment.env_text || "");
         setManagedEnvText(environment.managed_env_text || "");
+        setIntegrationModes(environment.integration_modes || {});
         setIntegrationAnalysis(environment.integration_analysis || null);
         const lastNode = records[0]?.node_id;
         setNode(
@@ -3572,6 +3574,7 @@ function ProjectDetail({
         const nextAnalysis = environment.integration_analysis || null;
         setIntegrationAnalysis(nextAnalysis);
         setManagedEnvText(environment.managed_env_text || "");
+        setIntegrationModes(environment.integration_modes || {});
         onUpdated?.({ ...project, deployment_mode: deploymentMode, source_analysis: nextAnalysis });
       }).catch(() => {});
     }, 4000);
@@ -3614,7 +3617,7 @@ function ProjectDetail({
       });
       await api(`/projects/${project.id}/environment`, {
         method: "PUT",
-        body: JSON.stringify({ env_text: envText }),
+        body: JSON.stringify({ env_text: envText, integration_modes: integrationModes }),
       });
       onUpdated?.(updated);
       notify?.("项目配置已更新");
@@ -3671,6 +3674,7 @@ function ProjectDetail({
           deployment_mode: deploymentMode,
           release_strategy: releaseStrategy,
           env_text: envText,
+          integration_modes: integrationModes,
         }),
       });
       setMsg(`部署任务已创建：${d.id.slice(0, 8)}`);
@@ -4120,10 +4124,10 @@ function ProjectDetail({
                         {(integrationAnalysis.services || []).some((name) => /mysql/i.test(name)) && (
                           <div className="service-choice-card">
                             <label className="service-choice-toggle">
-                              <input type="checkbox" checked={envValues.YUNZHOU_MYSQL_MODE === "external"} onChange={(event) => setEnvValue("YUNZHOU_MYSQL_MODE", event.target.checked ? "external" : "managed")} />
+                              <input type="checkbox" checked={integrationModes.mysql === "external"} onChange={(event) => setIntegrationModes((current) => ({ ...current, mysql: event.target.checked ? "external" : "managed" }))} />
                               <span><b>使用现有 MySQL</b><small>勾选后填写现有数据库；不勾选由平台自动创建</small></span>
                             </label>
-                            {envValues.YUNZHOU_MYSQL_MODE === "external" ? (
+                            {integrationModes.mysql === "external" ? (
                               <div className="service-fields">
                                 <Field label={`数据库地址（${mysqlBinding.host}）`}><input value={integrationValue("mysql", "host", mysqlBinding)} onChange={(e) => setIntegrationValue("mysql", "host", mysqlBinding, e.target.value)} placeholder="例如 192.168.4.16" /></Field>
                                 <Field label={`端口（${mysqlBinding.port}）`}><input value={integrationValue("mysql", "port", mysqlBinding) || "3306"} onChange={(e) => setIntegrationValue("mysql", "port", mysqlBinding, e.target.value)} placeholder="3306" /></Field>
@@ -4138,10 +4142,10 @@ function ProjectDetail({
                         {(integrationAnalysis.services || []).some((name) => /redis/i.test(name)) && (
                           <div className="service-choice-card">
                             <label className="service-choice-toggle">
-                              <input type="checkbox" checked={envValues.YUNZHOU_REDIS_MODE === "external"} onChange={(event) => setEnvValue("YUNZHOU_REDIS_MODE", event.target.checked ? "external" : "managed")} />
+                              <input type="checkbox" checked={integrationModes.redis === "external"} onChange={(event) => setIntegrationModes((current) => ({ ...current, redis: event.target.checked ? "external" : "managed" }))} />
                               <span><b>使用现有 Redis</b><small>勾选后填写现有 Redis；不勾选由平台自动创建</small></span>
                             </label>
-                            {envValues.YUNZHOU_REDIS_MODE === "external" ? (
+                            {integrationModes.redis === "external" ? (
                               <div className="service-fields">
                                 <Field label={`Redis 地址（${redisBinding.host}）`}><input value={integrationValue("redis", "host", redisBinding)} onChange={(e) => setIntegrationValue("redis", "host", redisBinding, e.target.value)} placeholder="例如 192.168.4.16" /></Field>
                                 <Field label={`端口（${redisBinding.port}）`}><input value={integrationValue("redis", "port", redisBinding) || "6379"} onChange={(e) => setIntegrationValue("redis", "port", redisBinding, e.target.value)} placeholder="6379" /></Field>

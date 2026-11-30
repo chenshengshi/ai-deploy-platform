@@ -173,5 +173,6 @@ def get_project_environment(item_id: str, db: Session = Depends(get_db), _: User
     return {
         "env_text": decrypt(item.env_text_encrypted) or "",
         "managed_env_text": item.managed_env_text or "",
+        "integration_modes": item.integration_policy,
         "integration_analysis": json.loads(item.integration_analysis_json) if item.integration_analysis_json else None,
     }

@@ -49,6 +49,7 @@ def startup():
             connection.execute(text("ALTER TABLE projects ADD COLUMN IF NOT EXISTS deployment_mode VARCHAR(32) NOT NULL DEFAULT 'managed_fresh'"))
             connection.execute(text("ALTER TABLE projects ADD COLUMN IF NOT EXISTS release_strategy VARCHAR(32) NOT NULL DEFAULT 'auto'"))
             connection.execute(text("ALTER TABLE projects ADD COLUMN IF NOT EXISTS managed_env_text TEXT"))
+            connection.execute(text("ALTER TABLE projects ADD COLUMN IF NOT EXISTS integration_policy_json TEXT NOT NULL DEFAULT '{}'"))
             connection.execute(text("ALTER TABLE projects ADD COLUMN IF NOT EXISTS integration_analysis_json TEXT"))
             connection.execute(text("ALTER TABLE nodes ADD COLUMN IF NOT EXISTS docker_proxy_enabled BOOLEAN NOT NULL DEFAULT FALSE"))
             connection.execute(text("ALTER TABLE nodes ADD COLUMN IF NOT EXISTS docker_proxy_status VARCHAR(32) NOT NULL DEFAULT 'disabled'"))
@@ -57,6 +58,7 @@ def startup():
     # marker already exists on long-running installations.
     with engine.begin() as connection:
         connection.execute(text("ALTER TABLE projects ADD COLUMN IF NOT EXISTS release_strategy VARCHAR(32) NOT NULL DEFAULT 'auto'"))
+        connection.execute(text("ALTER TABLE projects ADD COLUMN IF NOT EXISTS integration_policy_json TEXT NOT NULL DEFAULT '{}'"))
         connection.execute(text("COMMENT ON COLUMN projects.release_strategy IS '发布方式：auto 自动优先源码 Compose，source_compose 使用源码 Compose，platform_generated 使用平台生成方案'"))
         # Service-level scaling was introduced after the original project
         # schema marker.  Keep these migrations outside ``schema_ready`` so

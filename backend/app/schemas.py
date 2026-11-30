@@ -255,6 +255,7 @@ class DeployIn(BaseModel):
     deployment_mode: Literal["managed_fresh", "preserve_integrations"] | None = None
     release_strategy: Literal["auto", "source_compose", "platform_generated"] | None = None
     env_text: str | None = None
+    integration_modes: dict[str, str] | None = None
 
 
 class ScaleProjectIn(BaseModel):

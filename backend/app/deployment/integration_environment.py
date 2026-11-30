@@ -56,12 +56,33 @@ def canonical_integration_values(values: dict[str, str]) -> dict[str, str]:
     return result
 
 
+def integration_modes(project: Project) -> dict[str, str]:
+    """Return normalized platform policy without exposing it as project env."""
+    policy = getattr(project, "integration_policy", {}) or {}
+    # Compatibility for a queued legacy deployment or a narrow unit-test
+    # fixture: honor an old flag until the next configuration save migrates it.
+    legacy = environment_values(decrypt(getattr(project, "env_text_encrypted", None)) or "")
+    return {
+        service: "external" if str(policy.get(service, legacy.get(f"YUNZHOU_{service.upper()}_MODE", "managed"))).lower() == "external" else "managed"
+        for service in ("mysql", "redis", "postgres")
+    }
+
+
+def environment_with_integration_policy(project: Project, text: str | None) -> dict[str, str]:
+    values = environment_values(text)
+    for service, mode in integration_modes(project).items():
+        values[f"YUNZHOU_{service.upper()}_MODE"] = mode
+    return canonical_integration_values(values)
+
+
 def effective_project_environment(project: Project) -> str:
     managed_values = environment_values((project.managed_env_text or "").strip())
     user_values = environment_values((decrypt(project.env_text_encrypted) or "").strip())
-    values = canonical_integration_values({**managed_values, **user_values})
+    values = environment_with_integration_policy(project, "\n".join(
+        f"{key}={value}" for key, value in {**managed_values, **user_values}.items()
+    ))
     for service in ("MYSQL", "REDIS"):
-        if user_values.get(f"YUNZHOU_{service}_MODE", "managed").lower() != "external":
+        if integration_modes(project).get(service.lower(), "managed") != "external":
             for key, value in managed_values.items():
                 if key.startswith(f"YUNZHOU_{service}_") and key != f"YUNZHOU_{service}_MODE":
                     values[key] = value
@@ -76,8 +97,8 @@ def effective_project_environment(project: Project) -> str:
 
 
 def external_integration_preflight(project: Project, env_text: str) -> list[str]:
-    user_values = canonical_integration_values(environment_values(decrypt(project.env_text_encrypted) or ""))
-    effective = canonical_integration_values(environment_values(env_text))
+    user_values = environment_with_integration_policy(project, decrypt(project.env_text_encrypted) or "")
+    effective = environment_with_integration_policy(project, env_text)
     errors: list[str] = []
     for service, suffixes in INTEGRATION_FIELDS.items():
         if user_values.get(f"YUNZHOU_{service}_MODE", "managed").lower() != "external":

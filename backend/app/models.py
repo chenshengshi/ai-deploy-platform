@@ -164,6 +164,9 @@ class Project(Base):
     )
     managed_env_text: Mapped[str | None] = mapped_column(Text, nullable=True)
     env_text_encrypted: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Platform-owned selection only.  Keep it separate from the project's
+    # source environment so users never have to add YUNZHOU_* keys.
+    integration_policy_json: Mapped[str] = mapped_column(Text, default="{}")
     integration_analysis_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     data_exposure_json: Mapped[str] = mapped_column(Text, default="{}")
     runtime_image_overrides_json: Mapped[str] = mapped_column(Text, default="{}")
@@ -175,6 +178,14 @@ class Project(Base):
     def source_analysis(self) -> dict | None:
         if not self.integration_analysis_json:
             return None
+
+    @property
+    def integration_policy(self) -> dict:
+        try:
+            value = json.loads(self.integration_policy_json or "{}")
+            return value if isinstance(value, dict) else {}
+        except (TypeError, ValueError):
+            return {}
         try:
             value = json.loads(self.integration_analysis_json)
             return value if isinstance(value, dict) else None

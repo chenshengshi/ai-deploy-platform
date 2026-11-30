@@ -146,11 +146,11 @@ def _runtime_service_versions(item: Project, plan: dict | None, db: Session, sou
         "postgres": ("postgresql", "jdbc:postgres", "psycopg", "pg8000"),
         "redis": ("data-redis", "redis.clients", "spring.redis", "ioredis", "redis://"),
     }
-    env_values = {}
-    for line in (decrypt(item.env_text_encrypted) or "").splitlines():
-        if "=" in line and not line.lstrip().startswith("#"):
-            key, value = line.split("=", 1)
-            env_values[key.strip()] = value.strip().lower()
+    from ..deployment.integration_environment import environment_with_integration_policy
+    env_values = {
+        key: value.lower()
+        for key, value in environment_with_integration_policy(item, decrypt(item.env_text_encrypted) or "").items()
+    }
     rows = []
     overrides = item.runtime_image_overrides
     for family in ("nginx", "redis", "mysql", "postgres"):
@@ -428,11 +428,8 @@ def analyze_project_integrations_service(item_id: str, db: Session, user: User):
                 # still created and injected by the platform, while only a
                 # dependency explicitly selected as external is shown to the
                 # user as required connection configuration.
-                user_values = {}
-                for line in (decrypt(item.env_text_encrypted) or "").splitlines():
-                    if "=" in line and not line.lstrip().startswith("#"):
-                        key, value = line.split("=", 1)
-                        user_values[key.strip()] = value.strip()
+                from ..deployment.integration_environment import environment_with_integration_policy
+                user_values = environment_with_integration_policy(item, decrypt(item.env_text_encrypted) or "")
                 managed_prefixes = []
                 if user_values.get("YUNZHOU_MYSQL_MODE", "managed").lower() != "external":
                     managed_prefixes.append("YUNZHOU_MYSQL_")

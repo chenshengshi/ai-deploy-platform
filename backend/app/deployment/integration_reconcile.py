@@ -7,7 +7,7 @@ from pathlib import Path
 import yaml
 
 from ..config import decrypt
-from .integration_environment import canonical_integration_values
+from .integration_environment import environment_with_integration_policy
 from .integrations import (
     data_service_names,
     environment_values,
@@ -35,7 +35,7 @@ def adapt_plan_to_current_integrations(plan: dict, project: Project) -> tuple[di
     older managed-service Compose plan.
     """
     adapted = json.loads(json.dumps(plan))
-    values = canonical_integration_values(environment_values(decrypt(project.env_text_encrypted) or ""))
+    values = environment_with_integration_policy(project, decrypt(project.env_text_encrypted) or "")
     changes: list[str] = []
     if project.deployment_mode != "preserve_integrations":
         return adapted, changes
@@ -141,7 +141,7 @@ def reconcile_managed_integrations(project: Project, compose_path: str, compose_
     services = document.setdefault("services", {})
     if not isinstance(services, dict):
         return []
-    user_values = canonical_integration_values(environment_values(decrypt(project.env_text_encrypted) or ""))
+    user_values = environment_with_integration_policy(project, decrypt(project.env_text_encrypted) or "")
     changes = []
 
     external_mysql = user_values.get("YUNZHOU_MYSQL_MODE", "managed").lower() == "external"

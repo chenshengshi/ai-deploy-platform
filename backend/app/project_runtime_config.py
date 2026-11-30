@@ -26,7 +26,27 @@ def update_project_environment(item_id: str, body: dict, db: Session = Depends(g
     invalid = [line for line in env_text.splitlines() if line.strip() and not line.lstrip().startswith("#") and "=" not in line]
     if invalid:
         raise HTTPException(400, "环境变量格式应为 KEY=VALUE，每行一项")
-    item.env_text_encrypted = encrypt(env_text.strip() + "\n" if env_text.strip() else "")
+    # Older screens stored platform selection flags in project source env.
+    # Remove them on every save and persist choices as platform policy instead.
+    values = {}
+    kept_lines = []
+    for line in env_text.splitlines():
+        if "=" in line and not line.lstrip().startswith("#"):
+            key, value = line.split("=", 1)
+            key = key.strip()
+            if key in {"YUNZHOU_MYSQL_MODE", "YUNZHOU_REDIS_MODE", "YUNZHOU_POSTGRES_MODE"}:
+                values[key.removeprefix("YUNZHOU_").removesuffix("_MODE").lower()] = value.strip()
+                continue
+        kept_lines.append(line)
+    requested_modes = body.get("integration_modes") or values
+    if requested_modes:
+        policy = dict(item.integration_policy)
+        for service in ("mysql", "redis", "postgres"):
+            if service in requested_modes:
+                policy[service] = "external" if str(requested_modes[service]).lower() == "external" else "managed"
+        item.integration_policy_json = json.dumps(policy, ensure_ascii=False)
+    cleaned_env = "\n".join(kept_lines).strip()
+    item.env_text_encrypted = encrypt(cleaned_env + "\n" if cleaned_env else "")
     # Keep the analysis summary aligned with the saved integration mode.
     # Switching MySQL/Redis/PostgreSQL to external must immediately remove the
     # misleading platform-image recommendation without requiring re-analysis.
