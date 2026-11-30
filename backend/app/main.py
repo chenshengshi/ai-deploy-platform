@@ -74,6 +74,7 @@ from .deployment.settings import get_deployment_settings
 from .deployment.view_service import deployment_view, make_deployment_plan
 from .deployment.plan_route import router as deployment_plan_router
 from .deployment.retry_route import router as deployment_retry_router
+from .deployment.external_preflight import validate_external_integrations_for_deploy
 from .deployment.scaling import scale_project_service_all, scale_single_service
 from .deployment.launch_config import deployment_launch_config_service
 from .deployment.container_access import (
@@ -1556,32 +1557,6 @@ def update_project(item_id: str, body: ProjectUpdate, db: Session = Depends(get_
 
 
 
-def validate_external_integrations_for_deploy(project: Project, node: Node) -> None:
-    """Reject incomplete or unreachable external services before queue/build."""
-    effective_env = effective_project_environment(project)
-    errors = external_integration_preflight(project, effective_env)
-    if errors:
-        raise HTTPException(409, "；".join(errors))
-    values = environment_values(effective_env)
-    checks = []
-    for service, default_port in (("MYSQL", "3306"), ("REDIS", "6379")):
-        if values.get(f"YUNZHOU_{service}_MODE", "managed").lower() != "external":
-            continue
-        host = values.get(f"YUNZHOU_{service}_HOST", "").strip()
-        port = values.get(f"YUNZHOU_{service}_PORT", default_port).strip()
-        if not re.fullmatch(r"[A-Za-z0-9._:-]+", host) or not port.isdigit() or not (1 <= int(port) <= 65535):
-            raise HTTPException(409, f"外接 {service.title()} 地址或端口格式不正确")
-        checks.append((service.title(), host, port))
-    if not checks:
-        return
-    with SSHNode(node) as ssh:
-        for service, host, port in checks:
-            command = f"exec 3<>/dev/tcp/{host}/{port}"
-            code, _ = ssh.run("timeout 5 bash -c " + shlex.quote(command), timeout=10)
-            if code:
-                raise HTTPException(409, f"部署服务器无法连接外接 {service}：{host}:{port}，请检查地址、防火墙和监听范围")
-
-
 def plan_log(plan: dict) -> str:
     port = plan["port_mode"] if plan["host_port"] is None else f"{plan['host_port']} → {plan['container_port'] or '待识别'}"
     lines = ["[计划] 发布前分析完成", f"目标服务器：{plan['node']}（{plan['node_address']}）", f"构建方式：{plan['build_mode']}", f"端口规划：{port}"]
@@ -2306,45 +2281,6 @@ def stop_project_runtime(item_id: str, db: Session = Depends(get_db), user: User
     audit(db, user, "stop_project_runtime", "project", project.id, "应用与数据服务已全部停止")
     db.commit()
     return {"ok": True, "verified": True, "output": "；".join(filter(None, outputs))}
-
-
-def retry_deployment(item_id: str, db: Session = Depends(get_db), user: User = Depends(require(Role.admin, Role.deployer))):
-    previous = db.get(Deployment, item_id)
-    if not previous:
-        raise HTTPException(404, "部署不存在")
-    if previous.status not in (DeployStatus.stopped, DeployStatus.failed):
-        raise HTTPException(409, "只有已停止或失败的部署可以继续")
-    project, node = db.get(Project, previous.project_id), db.get(Node, previous.node_id)
-    if not project or not node:
-        raise HTTPException(404, "项目或节点不存在")
-    if project.source_type == SourceType.upload and project.source_path:
-        source_path = Path(project.source_path)
-        if source_path.is_dir():
-            normalized_source = _normalized_uploaded_source_root(source_path)
-            if normalized_source != source_path:
-                project.source_path = str(normalized_source)
-                audit(db, user, "normalize_uploaded_source_root", "project", project.id, f"{source_path} -> {normalized_source}")
-    require_reachable_node(node, db)
-    active = db.scalar(
-        select(Deployment).where(
-            Deployment.project_id == project.id,
-            Deployment.node_id == node.id,
-            Deployment.status.in_([DeployStatus.queued, DeployStatus.running]),
-        ).order_by(Deployment.created_at.desc())
-    )
-    if active:
-        raise HTTPException(409, f"该项目在此服务器已有进行中的部署任务（{active.id[:8]}），请等待完成或先停止该任务")
-    validate_external_integrations_for_deploy(project, node)
-    plan = make_deployment_plan(project, node, db, allocate_port=True)
-    item = Deployment(project_id=project.id, node_id=node.id, requested_by=user.id, status=DeployStatus.queued, trigger="retry", host_port=plan["host_port"], log_text=plan_log(plan) + f"[继续] 从任务 {previous.id[:8]} 重新安全执行\n")
-    db.add(item)
-    db.flush()
-    audit(db, user, "retry_deployment", "deployment", item.id, f"from={previous.id}")
-    db.commit()
-    db.refresh(item)
-    return item
-
-
 
 
 @app.post("/api/deployments/{item_id}/start")

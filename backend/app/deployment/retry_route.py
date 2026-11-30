@@ -11,6 +11,7 @@ from ..database import get_db
 from ..models import DeployStatus, Deployment, Node, Project, Role, SourceType, User
 from ..project_setup import normalized_uploaded_source_root
 from ..node_management import require_reachable_node
+from .external_preflight import validate_external_integrations_for_deploy
 from .view_service import make_deployment_plan
 
 router = APIRouter()
@@ -37,6 +38,7 @@ def retry_deployment(item_id: str, db: Session = Depends(get_db), user: User = D
     active = db.scalar(select(Deployment).where(Deployment.project_id == project.id, Deployment.node_id == node.id, Deployment.status.in_([DeployStatus.queued, DeployStatus.running])).order_by(Deployment.created_at.desc()))
     if active:
         raise HTTPException(409, f"该项目在此服务器已有进行中的部署任务（{active.id[:8]}），请等待完成或先停止该任务")
+    validate_external_integrations_for_deploy(project, node)
     plan = make_deployment_plan(project, node, db, allocate_port=True)
     item = Deployment(project_id=project.id, node_id=node.id, requested_by=user.id, status=DeployStatus.queued, trigger="retry", host_port=plan["host_port"], log_text=_plan_log(plan) + f"[继续] 从任务 {previous.id[:8]} 重新安全执行\n")
     db.add(item); db.flush()
