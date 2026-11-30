@@ -56,6 +56,7 @@ from .deployment.retry_route import router as deployment_retry_router
 from .deployment.external_preflight import validate_external_integrations_for_deploy
 from .deployment.recovery_route import router as deployment_recovery_router
 from .deployment.runtime_stop import stop_deployment_action, stop_project_runtime_action
+from .deployment.runtime_start import start_stopped_deployment_action
 from .deployment.scaling import scale_project_service_all, scale_single_service
 from .deployment.launch_config import deployment_launch_config_service
 from .deployment.container_access import _container_access, router as container_access_router
@@ -2036,100 +2037,7 @@ def stop_project_runtime(item_id: str, db: Session = Depends(get_db), user: User
 
 @app.post("/api/deployments/{item_id}/start")
 def start_stopped_deployment(item_id: str, db: Session = Depends(get_db), user: User = Depends(require(Role.admin, Role.deployer))):
-    item = db.get(Deployment, item_id)
-    if not item:
-        raise HTTPException(404, "部署不存在")
-    if item.status != DeployStatus.stopped:
-        raise HTTPException(409, "只有已停止的服务可以重新启用")
-    active_release = db.scalar(select(Deployment).where(
-        Deployment.project_id == item.project_id,
-        Deployment.node_id == item.node_id,
-        Deployment.id != item.id,
-        Deployment.status == DeployStatus.success,
-    ).order_by(Deployment.created_at.desc()))
-    if active_release:
-        raise HTTPException(409, "该服务器已有运行版本；如需切换历史版本，请使用“回滚到此版本”")
-    # Failure cleanup must restore the state that existed before this action.
-    # If shared data services were already running (the common "应用已停" state),
-    # keep them running even when the application fails to start.
-    data_was_running = True  # conservative fallback: never interrupt unknown data state
-    try:
-        before = runtime_snapshot(item, db, force=True)
-        data_was_running = any(
-            _runtime_entry_is_data(container) and _runtime_entry_is_running(container)
-            for container in before.get("containers", [])
-        )
-    except Exception:
-        pass
-    original_started_at = item.started_at
-    original_finished_at = item.finished_at
-    item.log_text = (item.log_text or "") + "\n[启用] 正在重新启动原发布版本...\n"
-    db.commit()
-    try:
-        output = start_deployment(item, db.get(Project, item.project_id), db.get(Node, item.node_id), db)
-    except Exception as exc:
-        item = db.get(Deployment, item_id)
-        project = db.get(Project, item.project_id)
-        node = db.get(Node, item.node_id)
-        cleanup_error = ""
-        try:
-            # start_deployment can fail after Compose has already created some
-            # containers (for example during its health check).  The database
-            # still says stopped at this point, so explicitly remove this
-            # release instead of leaving an invisible live version behind.
-            stop_deployment(item, project, node)
-            if not data_was_running:
-                stop_project_data_services(project, node, db)
-        except Exception as cleanup_exc:
-            cleanup_error = f"；自动清理失败：{cleanup_exc}"
-        item = db.get(Deployment, item_id)
-        item.status = DeployStatus.stopped
-        item.error = f"启用失败：{exc}{cleanup_error}"
-        if "原发布目录不存在" in str(exc):
-            # Keep the historical version number, but revoke the stale launch
-            # entry so project cards offer a clean redeploy instead.
-            item.access_url = None
-        item.log_text = ((item.log_text or "") + f"[启用失败] {exc}\n" +
-                         (f"[清理异常] {cleanup_error}\n" if cleanup_error else "[自动清理] 未完成启动的容器已清理。\n"))[-200_000:]
-        db.commit()
-        raise HTTPException(502, item.error)
-    item = db.get(Deployment, item_id)
-    item.status = DeployStatus.success
-    item.error = None
-    # Re-enabling the same release must not rewrite its original deployment
-    # duration.  Runtime stop/start time is tracked in the operation audit.
-    item.started_at = original_started_at
-    item.finished_at = original_finished_at
-    db.commit()
-    project = db.get(Project, item.project_id)
-    node = db.get(Node, item.node_id)
-    try:
-        scaled = scale_project(item.project_id, ScaleProjectIn(replicas=1), db, user)
-        output += f"；项目 Service 已恢复，应用实例就绪 {scaled['ready']}/{scaled['desired']}"
-    except Exception as exc:
-        cleanup_error = ""
-        try:
-            stop_deployment(item, project, node)
-            if not data_was_running:
-                stop_project_data_services(project, node, db)
-        except Exception as cleanup_exc:
-            cleanup_error = f"；自动清理失败：{cleanup_exc}"
-        item = db.get(Deployment, item_id)
-        item.status = DeployStatus.stopped
-        item.error = f"启用失败：{exc}{cleanup_error}"
-        item.started_at = original_started_at
-        item.finished_at = original_finished_at
-        item.log_text = ((item.log_text or "") +
-                         f"[启用失败] {exc}\n" +
-                         (f"[清理异常] {cleanup_error}\n" if cleanup_error else "[自动清理] 本次启动的版本已停止，不会残留运行容器。\n"))[-200_000:]
-        db.commit()
-        raise HTTPException(502, item.error) from exc
-    item = db.get(Deployment, item_id)
-    item.log_text = ((item.log_text or "") + f"[启用确认] {output}\n")[-200_000:]
-    audit(db, user, "start", "deployment", item.id)
-    db.commit()
-    invalidate_runtime_cache()
-    return {"ok": True, "verified": True, "output": output}
+    return start_stopped_deployment_action(item_id, db, user)
 
 
 @app.post("/api/deployments/{item_id}/rollback")
