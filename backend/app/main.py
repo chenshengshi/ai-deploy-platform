@@ -94,6 +94,7 @@ from .project_data.database_operations import (
 )
 from .project_data.deletion import router as project_deletion_router
 from .project_data.managed_credentials import managed_credentials_service, router as managed_credentials_router
+from .project_data.data_exposures import router as data_exposures_router
 from .project_setup import (
     env_map as _env_map,
     normalized_uploaded_source_root as _normalized_uploaded_source_root,
@@ -144,6 +145,7 @@ app.include_router(container_access_router)
 app.include_router(registry_router)
 app.include_router(project_deletion_router)
 app.include_router(managed_credentials_router)
+app.include_router(data_exposures_router)
 app.include_router(deployment_deletion_router)
 app.include_router(chat_routes_router)
 app.include_router(ai_settings_router)
@@ -285,7 +287,6 @@ def _exposure_result(item: Project, deployment: Deployment | None, db: Session) 
     return result
 
 
-@app.get("/api/projects/{item_id}/data-exposures")
 def get_project_data_exposures(
     item_id: str,
     db: Session = Depends(get_db),
@@ -481,7 +482,6 @@ def _apply_data_exposure(
                     raise HTTPException(502, "平台 TCP 转发应用失败：" + output[-800:])
 
 
-@app.put("/api/projects/{item_id}/data-exposures/{service}")
 def update_project_data_exposure(
     item_id: str,
     service: str,
