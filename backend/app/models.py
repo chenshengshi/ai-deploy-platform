@@ -178,6 +178,11 @@ class Project(Base):
     def source_analysis(self) -> dict | None:
         if not self.integration_analysis_json:
             return None
+        try:
+            value = json.loads(self.integration_analysis_json)
+            return value if isinstance(value, dict) else None
+        except (TypeError, ValueError):
+            return None
 
     @property
     def integration_policy(self) -> dict:
@@ -186,11 +191,6 @@ class Project(Base):
             return value if isinstance(value, dict) else {}
         except (TypeError, ValueError):
             return {}
-        try:
-            value = json.loads(self.integration_analysis_json)
-            return value if isinstance(value, dict) else None
-        except (TypeError, ValueError):
-            return None
 
     @property
     def git_repositories(self) -> list[dict]:
