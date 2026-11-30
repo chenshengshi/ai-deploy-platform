@@ -287,17 +287,6 @@ def _exposure_result(item: Project, deployment: Deployment | None, db: Session) 
     return result
 
 
-def get_project_data_exposures(
-    item_id: str,
-    db: Session = Depends(get_db),
-    _: User = Depends(require(Role.admin, Role.deployer)),
-):
-    item = db.get(Project, item_id)
-    if not item:
-        raise HTTPException(404, "项目不存在")
-    return {"items": _exposure_result(item, _active_compose_deployment(db, item.id), db)}
-
-
 def _next_external_data_port(db: Session, node: Node, requested: int | None = None) -> int:
     policy = get_deployment_settings(db)
     start, end = policy.external_port_start, policy.external_port_end
