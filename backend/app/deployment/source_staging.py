@@ -178,7 +178,12 @@ def stage_source(project: Project, db, workspace_key: str | None = None) -> tupl
                     except Exception:
                         saved_branch = ""
                     current_branch = repo.active_branch.name
-                    fetch_branch = branch or saved_branch or current_branch or "main"
+                    # Older platform versions left a local-only AI workspace
+                    # branch behind.  It is never a valid remote source branch;
+                    # fall back to main so those projects can recover by simply
+                    # pulling their remote code again.
+                    fallback_branch = "main" if current_branch == "yunzhou-workspace" else current_branch
+                    fetch_branch = branch or saved_branch or fallback_branch or "main"
                     repo.git.config("yunzhou.remoteBranch", fetch_branch)
                     origin.fetch(
                         refspec=f"+refs/heads/{fetch_branch}:refs/remotes/origin/{fetch_branch}",
