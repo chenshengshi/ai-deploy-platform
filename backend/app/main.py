@@ -71,6 +71,7 @@ from .deployment.inspection_routes import (
     router as inspection_routes_router,
 )
 from .deployment.runtime_view_routes import router as runtime_view_routes_router
+from .deployment.lifecycle_routes import rollback_deployment, router as lifecycle_routes_router, stop
 from .project_data.integration_analysis import analyze_project_integrations_service, remember_analysis_outcome, _source_workspace_metadata
 from .project_data.analysis_worker import run_project_integration_analysis
 from .project_data.analysis_routes import router as analysis_routes_router
@@ -134,6 +135,7 @@ app.include_router(deployment_deletion_router)
 app.include_router(release_routes_router)
 app.include_router(inspection_routes_router)
 app.include_router(runtime_view_routes_router)
+app.include_router(lifecycle_routes_router)
 app.include_router(chat_routes_router)
 app.include_router(ai_settings_router)
 app.include_router(audit_routes_router)
@@ -1250,49 +1252,5 @@ async def container_terminal_websocket(websocket: WebSocket, item_id: str, conta
         if channel is not None:
             channel.close()
         db.close()
-
-
-@app.post("/api/deployments/{item_id}/stop")
-def stop(item_id: str, db: Session = Depends(get_db), user: User = Depends(require(Role.admin, Role.deployer))):
-    return stop_deployment_action(item_id, db, user)
-
-
-@app.post("/api/projects/{item_id}/runtime/stop")
-def stop_project_runtime(item_id: str, db: Session = Depends(get_db), user: User = Depends(require(Role.admin, Role.deployer))):
-    return stop_project_runtime_action(item_id, db, user)
-
-
-@app.post("/api/deployments/{item_id}/start")
-def start_stopped_deployment(item_id: str, db: Session = Depends(get_db), user: User = Depends(require(Role.admin, Role.deployer))):
-    return start_stopped_deployment_action(item_id, db, user)
-
-
-@app.post("/api/deployments/{item_id}/rollback")
-def rollback_deployment(item_id: str, db: Session = Depends(get_db), user: User = Depends(require(Role.admin, Role.deployer))):
-    def apply_gateway(item: Deployment, target_project: Project, target_node: Node) -> str:
-        domain_config = db.get(ProjectDomainConfig, target_project.id)
-        defaults = db.get(DeploymentSettings, "default")
-        route_groups = _runtime_service_gateway_routes(db, target_project, item, target_node)
-        access = configure_platform_gateway(
-            db, item, target_node, int(item.host_port), target_project.domain,
-            http_port=domain_config.http_port if domain_config else (defaults.default_domain_http_port if defaults else 80),
-            https_enabled=domain_config.https_enabled if domain_config else False,
-            https_port=domain_config.https_port if domain_config else (defaults.default_domain_https_port if defaults else 443),
-            redirect_https=domain_config.redirect_https if domain_config else True,
-            certificate=decrypt(domain_config.certificate_encrypted) if domain_config else None,
-            private_key=decrypt(domain_config.private_key_encrypted) if domain_config else None,
-            upstreams=_project_gateway_targets(db, item, target_node),
-            route_groups=route_groups or None,
-            strategy=target_project.load_balance_strategy,
-        )
-        old_path = urlsplit(item.access_url or "").path
-        if old_path and old_path != "/":
-            access = access.rstrip("/") + old_path
-        return access
-    return rollback_deployment_action(item_id, db, user, apply_gateway)
-
-
-
-
 
 
