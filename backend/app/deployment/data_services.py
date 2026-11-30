@@ -70,10 +70,17 @@ def _ensure_running_data_aliases(ssh: SSHNode, data_project: str, aliases: dict[
             "docker inspect -f '{{range .NetworkSettings.Networks}}{{range .Aliases}}{{println .}}{{end}}{{end}}' " + shlex.quote(item_id),
             timeout=20,
         )
-        missing = sorted(alias for alias in wanted if alias not in set(present.splitlines()))
+        existing_aliases = {alias for alias in present.splitlines() if alias}
+        missing = sorted(alias for alias in wanted if alias not in existing_aliases)
         if not missing:
             continue
-        alias_args = " ".join("--alias " + shlex.quote(alias) for alias in missing)
+        # ``network disconnect`` drops every endpoint alias. Reconnect with
+        # both the old aliases and the newly requested source aliases so the
+        # currently online release keeps resolving its original data hostname.
+        alias_args = " ".join(
+            "--alias " + shlex.quote(alias)
+            for alias in sorted(existing_aliases | set(missing))
+        )
         command = (
             f"docker network disconnect {shlex.quote(data_project)} {shlex.quote(item_id)} && "
             f"docker network connect {alias_args} {shlex.quote(data_project)} {shlex.quote(item_id)}"
