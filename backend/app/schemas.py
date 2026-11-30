@@ -434,6 +434,9 @@ class ChatIn(BaseModel):
     intent: str | None = None
     history: list[dict[str, str]] = Field(default_factory=list)
     session_id: str | None = None
+    # New conversations are explicit.  Omitting this flag resumes the active
+    # conversation for the same project instead of creating one per action.
+    force_new_session: bool = False
 
 
 class ChatOut(BaseModel):

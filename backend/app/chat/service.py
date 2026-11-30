@@ -28,7 +28,7 @@ from .diagnostics import deployment_from_message_url, diagnose_blank_frontend
 from .external_services import extract_external_mysql_config
 from .intents import action_is_negated, explicit_project_match, fallback_action_from_message, fuzzy_project_match, is_confirmation, normalize_message
 from .responses import format_failure_diagnosis
-from .sessions import chat_session_for_user
+from .sessions import chat_session_for_user, reusable_chat_session
 from .status_queries import asks_active_deployment_summary
 
 
@@ -58,11 +58,22 @@ def chat_service(
     requested_ai = db.get(AiConfig, body.ai_config_id) if body.ai_config_id else None
     if requested_ai and not requested_ai.enabled:
         requested_ai = None
+    initial_project = db.get(Project, body.project_id) if body.project_id else None
+    if initial_project and not _user_can_access_project(db, user, initial_project.id):
+        raise HTTPException(404, "项目不存在")
+    # Switching the project picker must not append project work to the
+    # previously selected project's conversation (or consume the global
+    # assistant conversation).  Resume that project's own active thread.
+    if session and initial_project and session.project_id != initial_project.id:
+        session = None
+    if not session and not body.force_new_session:
+        session = reusable_chat_session(
+            db,
+            user,
+            project_id=initial_project.id if initial_project else None,
+        )
     if not session:
         title = re.sub(r"\s+", " ", body.message).strip()[:48] or "新对话"
-        initial_project = db.get(Project, body.project_id) if body.project_id else None
-        if initial_project and not _user_can_access_project(db, user, initial_project.id):
-            raise HTTPException(404, "项目不存在")
         initial_node = db.get(Node, body.node_id) if body.node_id else None
         session = ChatSession(
             owner_id=user.id,

@@ -1046,6 +1046,7 @@ function Chat() {
     [showUpload, setShowUpload] = useState(false),
     [sessions, setSessions] = useState([]),
     [sessionId, setSessionId] = useState(null),
+    [forceNewSession, setForceNewSession] = useState(false),
     [showArchived, setShowArchived] = useState(false),
     [sessionsExpanded, setSessionsExpanded] = useState(false),
     [sessionBusy, setSessionBusy] = useState(false),
@@ -1313,6 +1314,7 @@ function Chat() {
   }, []);
   const newConversation = () => {
     setSessionId(null);
+    setForceNewSession(true);
     setMessages([{ who: "ai", text: greeting }]);
     setIntent(null);
     setProject("");
@@ -1420,6 +1422,7 @@ function Chat() {
           ai_config_id: aiConfig || null,
           intent,
           session_id: sessionId,
+          force_new_session: forceNewSession,
           history: messages.slice(-10).map((item) => ({
             role: item.who === "ai" ? "assistant" : "user",
             content: item.text,
@@ -1429,6 +1432,7 @@ function Chat() {
       if (r.project_id) setProject(r.project_id);
       if (r.node_id) setNode(r.node_id);
       if (r.session_id) setSessionId(r.session_id);
+      setForceNewSession(false);
       setIntent(r.intent || null);
       const responseProjectId = r.project_id || project;
       const tracksDeployment = Boolean(

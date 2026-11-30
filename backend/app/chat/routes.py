@@ -12,7 +12,7 @@ from ..audit import audit
 from ..auth import current_user, require
 from ..database import get_db
 from ..models import ChatMessage, ChatSession, Deployment, Node, Project, ProjectAccess, Role, User
-from .sessions import chat_session_dict, chat_session_for_user
+from .sessions import chat_session_dict, chat_session_for_user, reusable_chat_session
 
 router = APIRouter()
 
@@ -33,6 +33,13 @@ def save_chat_workflow(body: dict, db: Session = Depends(get_db), user: User = D
         raise HTTPException(404, "项目不存在或无权访问")
     session_id = str(body.get("session_id") or "").strip()
     session = chat_session_for_user(db, session_id, user) if session_id else None
+    # Workflow updates for a project must never turn a global/other-project
+    # conversation into that project's history.  They reuse its own active
+    # conversation or create one once when none exists.
+    if session and session.project_id != project.id:
+        session = None
+    if not session:
+        session = reusable_chat_session(db, user, project_id=project.id)
     if not session:
         session = ChatSession(
             owner_id=user.id,

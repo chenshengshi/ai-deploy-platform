@@ -17,6 +17,30 @@ def chat_session_for_user(db: Session, session_id: str, user: User) -> ChatSessi
     return session
 
 
+def reusable_chat_session(
+    db: Session,
+    user: User,
+    *,
+    project_id: str | None = None,
+) -> ChatSession | None:
+    """Return the user's current conversation for one project/context.
+
+    A deployment produces several automatic updates (analysis, queueing,
+    progress and verification).  They belong to one continuous conversation,
+    not one new item per update.  Archived conversations are deliberately
+    excluded: restoring or starting a new one remains an explicit user act.
+    """
+    query = select(ChatSession).where(
+        ChatSession.owner_id == user.id,
+        ChatSession.archived == False,
+    )
+    if project_id:
+        query = query.where(ChatSession.project_id == project_id)
+    else:
+        query = query.where(ChatSession.project_id.is_(None))
+    return db.scalar(query.order_by(ChatSession.updated_at.desc()).limit(1))
+
+
 def chat_session_dict(db: Session, session: ChatSession) -> dict:
     project = db.get(Project, session.project_id) if session.project_id else None
     message_count = db.scalar(select(func.count(ChatMessage.id)).where(ChatMessage.session_id == session.id)) or 0
