@@ -5567,9 +5567,6 @@ function ManagedCredentialCard({ item, projectId, notify, onChanged }) {
     <section className="managed-credential-card">
       <div className="managed-credential-title">
         <Database /><b>{item.label}</b><small>{item.scope}</small>
-        <button className="ghost managed-exposure-config" onClick={() => setEditingExposure((value) => !value)}>
-          {item.exposure?.enabled ? "外部访问已开启" : "开放外部访问"}
-        </button>
       </div>
       {rows.map(([label, key, value]) => (
         <div className="managed-credential-row" key={key}>
@@ -5592,24 +5589,25 @@ function ManagedCredentialCard({ item, projectId, notify, onChanged }) {
           <span>认证</span><code>未设置密码（仅内部访问）</code><div />
         </div>
       )}
-      {item.exposure?.enabled && item.exposure?.connection_address && !editingExposure && (
-        <div className="managed-exposure-summary">
-          <div className="managed-exposure-live">
-            <div><i /><span>{item.exposure.mode === "gateway" ? "平台转发地址" : "部署服务器地址"}</span><code>{item.exposure.connection_address}</code></div>
-            <button className="ghost" onClick={() => copyValue("external", item.exposure.connection_address)}><Copy />{copied === "external" ? "已复制" : "复制"}</button>
-          </div>
-          <div className="managed-access-chain">
-            <div><small>访问入口</small><b>{item.exposure.connection_address}</b></div>
-            {item.exposure.mode === "gateway" && <><ChevronRight /><div><small>平台 TCP 转发</small><b>{item.exposure.gateway_name || "平台网关"}</b></div></>}
-            <ChevronRight /><div><small>部署服务器</small><b>{item.exposure.target_host}:{item.exposure.target_port}</b></div>
-            <ChevronRight /><div><small>{item.label} 服务</small><b>内部端口 {item.exposure.container_port}</b></div>
-          </div>
+      <div className={`managed-exposure-compact ${item.exposure?.enabled ? "is-live" : ""} ${editingExposure ? "is-open" : ""}`}>
+        <div className="managed-exposure-compact-icon"><Network /></div>
+        <div className="managed-exposure-compact-copy">
+          <b>网络访问</b>
+          {item.exposure?.enabled && item.exposure?.connection_address ? (
+            <span><i />公网 TCP：<code>{item.exposure.connection_address}</code></span>
+          ) : <span>仅项目内部网络可访问</span>}
         </div>
-      )}
+        {item.exposure?.enabled && item.exposure?.connection_address && !editingExposure && (
+          <button className="ghost managed-exposure-copy" onClick={() => copyValue("external", item.exposure.connection_address)}><Copy />{copied === "external" ? "已复制" : "复制"}</button>
+        )}
+        <button className="ghost managed-exposure-config" onClick={() => setEditingExposure((value) => !value)}>
+          {editingExposure ? "收起" : "管理"}<ChevronRight />
+        </button>
+      </div>
       {editingExposure && (
         <div className="managed-exposure-editor">
           <div className="managed-exposure-editor-head">
-            <div><b>外部访问</b><span>平台自动分配公网端口并转发到部署服务器</span></div>
+            <div><b>外部 TCP 访问</b><span>仅用于数据库客户端连接；公网端口由平台分配并经网关转发</span></div>
             <label className="switch-row"><input type="checkbox" checked={exposureEnabled} onChange={(event) => setExposureEnabled(event.target.checked)} /><span /></label>
           </div>
           {exposureEnabled && <>
@@ -5620,7 +5618,11 @@ function ManagedCredentialCard({ item, projectId, notify, onChanged }) {
               <ChevronRight /><div><small>{item.label} 服务</small><b>内部端口 {item.service === "mysql" ? 3306 : 6379}</b></div>
             </div>
             <label><span>允许访问的 IP / 网段</span><textarea rows="3" value={allowCidrs} onChange={(event) => setAllowCidrs(event.target.value)} placeholder={"例如：203.0.113.8\n或 203.0.113.0/24"} /></label>
-            <div className="managed-exposure-warning">平台会建立 TCP 转发，不经过 HTTP/Nginx 路由。填写 <code>0.0.0.0/0</code> 表示允许整个公网访问，建议仅填写你本机的公网 IP。</div>
+            <div className={`managed-exposure-warning ${allowCidrs.split(/[\s,]+/).includes("0.0.0.0/0") ? "danger" : ""}`}>
+              平台会建立 TCP 转发，不经过 HTTP/Nginx 路由。{allowCidrs.split(/[\s,]+/).includes("0.0.0.0/0")
+                ? <><code>0.0.0.0/0</code> 会允许整个公网访问，请改为你的固定公网 IP 或网段。</>
+                : <>仅列出的 IP / 网段可连接。</>}
+            </div>
           </>}
           <div className="managed-exposure-actions">
             <button className="ghost" disabled={exposureBusy} onClick={() => setEditingExposure(false)}>取消</button>
