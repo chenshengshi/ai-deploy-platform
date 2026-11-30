@@ -233,8 +233,8 @@ def chat_service(
         if not source_deployment or not target or not _user_can_access_project(db, user, target.id):
             raise HTTPException(409, "待修复的项目版本已经变化，请重新诊断")
         return respond(
-            f"平台不会修改“{target.name}”的源码。请根据诊断在原仓库修正前端基础路径，"
-            "提交后点击“拉取最新代码”并重新发布；平台会重新分析和验证。",
+            f"平台不会修改“{target.name}”的源码。请根据诊断在原仓库修正前端基础路径并提交，"
+            "再点击“拉取最新代码”并重新发布。这样可避免平台本地改动与后续远端新代码发生合并冲突；平台会重新分析和验证。",
             action="source_repair_required", project_id=target.id, intent=None,
         )
     delete_intent_id = body.intent.split(":", 1)[1] if body.intent and body.intent.startswith("delete:") else None

@@ -497,7 +497,8 @@ def analyze_project_deployment(
     if failure_context:
         prompt += (
             "context.failed_deployment 表示上一轮真实失败。你处于诊断模式：必须根据错误指出根因、相关文件和用户应修改的内容，"
-            "不得修改、提交、合并或写回任何用户源码或生成文件；"
+            "不得修改、提交、合并或写回任何用户源码或生成文件；必须说明由用户在原仓库修正并提交，"
+            "因为平台直接改动会在后续拉取远端新代码时造成合并冲突；"
             "对 Nginx、Compose、端口、健康检查、依赖构建等问题仅给出可执行建议，等待用户修复后重新拉取和发布。"
         )
     url = config.base_url.rstrip("/") + "/chat/completions"
