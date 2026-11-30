@@ -16,7 +16,7 @@ import uuid
 import zipfile
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from zoneinfo import ZoneInfo
 from urllib.parse import urlsplit
 
@@ -31,7 +31,6 @@ from sqlalchemy.orm import Session
 from jose import JWTError, jwt
 
 from .ai import analyze_delete_scope, analyze_project_deployment, deployment_followup, reconcile_followup_live_state, understand
-from .archive_utils import safe_extract_zip
 from .audit import audit, cleanup_audit_logs as _cleanup_audit_logs
 from .audit_routes import router as audit_routes_router
 from .auth import SESSION_COOKIE_NAME, current_user, hash_password, require, token_for, user_from_token, verify_password
@@ -95,6 +94,11 @@ from .project_data.database_operations import (
     _query_project_database,
 )
 from .project_data.deletion import router as project_deletion_router
+from .project_setup import (
+    env_map as _env_map,
+    normalized_uploaded_source_root as _normalized_uploaded_source_root,
+    router as project_setup_router,
+)
 from .system_settings.ai import router as ai_settings_router
 from .runtime_scaling import _next_service_instance_name, _replicas_for_scale_down, _service_instance_prefix, _service_instance_sequence
 from .runtime_topology import _NON_SCALABLE_SERVICES, _route_groups_for_services, _runtime_entry_is_data, _runtime_entry_is_running, _service_role, _traffic_plan
@@ -111,7 +115,6 @@ from .schemas import (
     DeploymentSettingsOut,
     LoginIn,
     PasswordChange,
-    ProjectCreate,
     ProjectUpdate,
     ScaleProjectIn,
     SecuritySettingsIn,
@@ -152,6 +155,7 @@ app.include_router(ai_settings_router)
 app.include_router(audit_routes_router)
 app.include_router(node_management_router)
 app.include_router(git_credentials_router)
+app.include_router(project_setup_router)
 
 
 @app.post("/api/chat", response_model=ChatOut)
@@ -638,162 +642,6 @@ def unlock_user(item_id: str, db: Session = Depends(get_db), user: User = Depend
     db.commit()
     db.refresh(item)
     return item
-
-
-@app.get("/api/projects", response_model=list[ProjectOut])
-def list_projects(db: Session = Depends(get_db), user: User = Depends(current_user)):
-    query = select(Project)
-    if user.role != Role.admin:
-        query = query.where((Project.owner_id == user.id) | Project.id.in_(select(ProjectAccess.project_id).where(ProjectAccess.user_id == user.id)))
-    return db.scalars(query.order_by(desc(Project.created_at))).all()
-
-
-@app.post("/api/projects", response_model=ProjectOut)
-def create_project(body: ProjectCreate, tasks: BackgroundTasks, db: Session = Depends(get_db), user: User = Depends(require(Role.admin, Role.deployer))):
-    if db.scalar(select(Project).where(Project.slug == body.slug)):
-        raise HTTPException(409, "项目标识已存在")
-    _credential_for_user(db, user, body.git_credential_id)
-    for repository in body.git_repositories:
-        _credential_for_user(db, user, repository.credential_id)
-    data = body.model_dump(exclude={"env_text", "git_repositories"})
-    repositories = [row.model_dump() for row in body.git_repositories]
-    item = Project(
-        **data,
-        git_repositories_json=json.dumps(repositories, ensure_ascii=False),
-        env_text_encrypted=encrypt(body.env_text),
-        owner_id=user.id,
-    )
-    db.add(item)
-    db.flush()
-    if item.source_type == SourceType.git:
-        item.integration_analysis_json = json.dumps({
-            "status": "queued", "phase": "queued", "progress": 5,
-            "summary": "项目已保存，等待后台拉取源码。",
-            "queued_at": datetime.now(timezone.utc).isoformat(),
-        }, ensure_ascii=False)
-    audit(db, user, "create_project", "project", item.id, item.name)
-    db.commit()
-    db.refresh(item)
-    # The durable worker consumes the queued state. Do not bind source work to
-    # the API request process: an API restart must not lose a clone/analysis.
-    return item
-
-
-def _normalized_uploaded_source_root(path: Path) -> Path:
-    """Unwrap repeated archive/folder wrappers without guessing inside a real project."""
-    markers = {
-        "Dockerfile", "compose.yaml", "compose.yml", "docker-compose.yml", "docker-compose.yaml",
-        "package.json", "pom.xml", "pyproject.toml", "requirements.txt", "go.mod", "Cargo.toml",
-    }
-    current = path
-    for _ in range(8):
-        if any((current / name).is_file() for name in markers):
-            break
-        children = [item for item in current.iterdir() if not item.name.startswith(".")]
-        if len(children) != 1 or not children[0].is_dir():
-            break
-        current = children[0]
-    return current
-
-
-@app.post("/api/projects/{item_id}/upload", response_model=ProjectOut)
-async def upload_source(item_id: str, tasks: BackgroundTasks, files: list[UploadFile] = File(...), append: bool = False, finalize: bool = True, db: Session = Depends(get_db), user: User = Depends(require(Role.admin, Role.deployer))):
-    project = db.get(Project, item_id)
-    if not project:
-        raise HTTPException(404, "项目不存在")
-    project_root = Path(settings.upload_root) / project.id
-    target = project_root / "staging"
-    if not append:
-        shutil.rmtree(target, ignore_errors=True)
-    target.mkdir(parents=True, exist_ok=True)
-    max_source_bytes = 2 * 1024 * 1024 * 1024
-    total_bytes = sum(path.stat().st_size for path in target.rglob("*") if path.is_file()) if append else 0
-    existing_files = sum(1 for path in target.rglob("*") if path.is_file()) if append else 0
-    if existing_files + len(files) > 30_000:
-        raise HTTPException(413, "源码文件数量超过 30000 个，请排除 node_modules、构建产物后重新上传")
-    for upload in files:
-        relative = PurePosixPath((upload.filename or "file").replace("\\", "/"))
-        if relative.is_absolute() or ".." in relative.parts:
-            raise HTTPException(400, "文件路径不安全")
-        output = target.joinpath(*relative.parts)
-        output.parent.mkdir(parents=True, exist_ok=True)
-        with output.open("wb") as handle:
-            while chunk := await upload.read(1024 * 1024):
-                total_bytes += len(chunk)
-                if total_bytes > max_source_bytes:
-                    handle.close()
-                    output.unlink(missing_ok=True)
-                    raise HTTPException(413, "源码上传内容超过 2 GB，请排除依赖目录和构建产物后重新上传")
-                handle.write(chunk)
-    if not finalize:
-        return project
-    if len(files) == 1 and files[0].filename and files[0].filename.lower().endswith(".zip"):
-        archive = next(target.glob("*.zip"))
-        extract_dir = target / "source"
-        extract_dir.mkdir()
-        with zipfile.ZipFile(archive) as zf:
-            members = zf.infolist()
-            if len(members) > 30_000 or sum(member.file_size for member in members) > max_source_bytes:
-                raise HTTPException(413, "ZIP 解压后的源码超过 2 GB 或 30000 个文件")
-            try:
-                safe_extract_zip(zf, extract_dir)
-            except ValueError as exc:
-                raise HTTPException(400, str(exc)) from exc
-        archive.unlink()
-        target = extract_dir
-    target = _normalized_uploaded_source_root(target)
-    relative_source = target.relative_to(project_root / "staging")
-    current = project_root / "current"
-    versions = project_root / "versions"
-    versions.mkdir(parents=True, exist_ok=True)
-    if current.exists():
-        archived = versions / datetime.now().strftime("%Y%m%d%H%M%S")
-        current.rename(archived)
-    staging = project_root / "staging"
-    staging.rename(current)
-    project.source_path = str(current / relative_source)
-    project.integration_analysis_json = json.dumps({
-        "status": "queued", "phase": "queued", "progress": 5,
-        "summary": "源码已上传，等待后台 AI 分析。",
-        "queued_at": datetime.now(timezone.utc).isoformat(),
-    }, ensure_ascii=False)
-    old_versions = sorted((x for x in versions.iterdir() if x.is_dir()), key=lambda x: x.name, reverse=True)
-    for obsolete in old_versions[3:]:
-        shutil.rmtree(obsolete, ignore_errors=True)
-    audit(db, user, "upload_source", "project", project.id, f"source updated; {len(files)} files; kept {min(len(old_versions), 3)} previous versions")
-    db.commit()
-    db.refresh(project)
-    # The durable worker consumes the queued state.
-    return project
-
-
-@app.get("/api/projects/{item_id}", response_model=ProjectOut)
-def get_project(item_id: str, db: Session = Depends(get_db), _: User = Depends(current_user)):
-    item = db.get(Project, item_id)
-    if not item:
-        raise HTTPException(404, "项目不存在")
-    return item
-
-
-@app.get("/api/projects/{item_id}/environment")
-def get_project_environment(item_id: str, db: Session = Depends(get_db), _: User = Depends(require(Role.admin, Role.deployer))):
-    item = db.get(Project, item_id)
-    if not item:
-        raise HTTPException(404, "项目不存在")
-    return {
-        "env_text": decrypt(item.env_text_encrypted) or "",
-        "managed_env_text": item.managed_env_text or "",
-        "integration_analysis": json.loads(item.integration_analysis_json) if item.integration_analysis_json else None,
-    }
-
-
-def _env_map(value: str | None) -> dict[str, str]:
-    result = {}
-    for line in (value or "").splitlines():
-        if "=" in line and not line.lstrip().startswith("#"):
-            key, content = line.split("=", 1)
-            result[key.strip()] = content.strip()
-    return result
 
 
 @app.get("/api/projects/{item_id}/managed-credentials")
