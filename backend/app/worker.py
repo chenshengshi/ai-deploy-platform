@@ -13,7 +13,6 @@ from sqlalchemy import select
 
 from .config import settings
 from .database import Base, SessionLocal, engine
-from .deployment.repair_policy import MAX_AI_RETRIES, assess_failure
 from .deployment.storage_policy import select_lru_evictions
 from .deployer import (
     cleanup_incomplete_release_images,
@@ -366,12 +365,13 @@ def repair_empty_managed_postgres_volume(db, failed: Deployment, project: Projec
 
 
 def maybe_schedule_ai_retry(deployment_id: str) -> None:
-    """AI retries are disabled: source changes are always owner-controlled."""
-    # A retry can rebuild against a stale workspace and makes an AI diagnosis
-    # look like it has authority to change user code. Keep the original
-    # function as a compatibility entrypoint for old queue events, but turn it
-    # into an intentional no-op.
-    return
+    """Retry only after a verified platform-owned repair.
+
+    User repositories are read-only to AI.  The only automatic retry retained
+    here is for a demonstrably empty, unused *managed* PostgreSQL volume that
+    the platform has just removed.  Source, Git, image, runtime command and
+    user environment changes always require the owner to make the correction.
+    """
     with SessionLocal() as db:
         failed = db.get(Deployment, deployment_id)
         if not failed or failed.status != DeployStatus.failed:
@@ -384,71 +384,13 @@ def maybe_schedule_ai_retry(deployment_id: str) -> None:
         ).order_by(Deployment.created_at.desc()))
         if existing_retry:
             return
-        experience = remember_deployment_outcome(db, failed)
         match = re.match(r"ai_autofix_(\d+)$", failed.trigger or "")
         attempt = int(match.group(1)) if match else 0
-        if attempt >= MAX_AI_RETRIES:
-            failed.log_text = ((failed.log_text or "") + f"\n[AI自动修复] 已连续尝试 {MAX_AI_RETRIES} 次，仍未恢复。AI 已保留完整诊断，等待人工处理高风险或源码级问题。\n")[-200_000:]
-            db.commit()
-            return
-        error = (failed.error or "").lower()
         project = db.get(Project, failed.project_id)
         repaired_managed_volume = repair_empty_managed_postgres_volume(db, failed, project)
-        ai_result = {}
-        for line in reversed((failed.log_text or "").splitlines()):
-            if not line.startswith("[AI跟进] "):
-                continue
-            try:
-                ai_result = json.loads(line[len("[AI跟进] "):])
-            except (TypeError, ValueError):
-                continue
-            break
-        assessment = assess_failure(error, ai_result)
-        recoverable = assessment.retry_safe or missing_maven_reactor_module(error, project)
-        learned_repair = bool(
-            experience and experience.verified
-            and (experience.successful_repairs or 0) > (experience.failed_repairs or 0)
-        )
-        previous_failed = db.scalars(
-            select(Deployment).where(
-                Deployment.project_id == failed.project_id,
-                Deployment.node_id == failed.node_id,
-                Deployment.status == DeployStatus.failed,
-                Deployment.created_at < failed.created_at,
-            ).order_by(Deployment.created_at.desc())
-        ).first()
-        same_as_previous = bool(
-            previous_failed
-            and deployment_error_signature(previous_failed.error or "")[0]
-            == deployment_error_signature(failed.error or "")[0]
-        )
-        if attempt > 0 and same_as_previous and not repaired_managed_volume:
-            failed.log_text = ((failed.log_text or "") +
-                "\n[AI学习] 同一错误在自动修复后再次出现，说明上一方案没有产生有效变化；"
-                "已停止重复构建并保留失败反例，等待方案产生可验证变化后再部署。\n"
-            )[-200_000:]
-            db.commit()
-            return
-        if not recoverable and not learned_repair:
-            failed.log_text = ((failed.log_text or "") +
-                f"\n[AI自动修复] {assessment.reason}。为避免无变化地重复消耗资源，本轮停止自动重试并保留完整诊断。\n"
-            )[-200_000:]
-            db.commit()
+        if not repaired_managed_volume or attempt >= 1:
             return
         next_attempt = attempt + 1
-        failed_error_upper = str(failed.error or "").upper()
-        if "WRONGPASS" in failed_error_upper or "NOAUTH" in failed_error_upper:
-            problem_summary = "Redis 已启动，但启动凭据、健康检查凭据或应用连接凭据不一致"
-        elif "INVALID ARGUMENT SYNTAX:" in failed_error_upper:
-            problem_summary = "后端包含空的 Spring Boot 命令行参数，应用在初始化前拒绝启动"
-        else:
-            problem_summary = str(ai_result.get("summary") or "").strip()
-        if not problem_summary:
-            error_lines = [strip.strip() for strip in re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", failed.error or "").splitlines() if strip.strip()]
-            problem_summary = next(
-                (line for line in reversed(error_lines) if any(token in line.lower() for token in ("error", "failed", "no such", "not found", "returned a non-zero"))),
-                error_lines[-1] if error_lines else "平台识别到可安全修复的部署错误",
-            )[:600]
         retry = Deployment(
             project_id=failed.project_id,
             node_id=failed.node_id,
@@ -456,13 +398,12 @@ def maybe_schedule_ai_retry(deployment_id: str) -> None:
             status=DeployStatus.queued,
             trigger=f"ai_autofix_{next_attempt}",
             host_port=failed.host_port,
-            log_text=(f"[AI自动修复] 已分析任务 {failed.id[:8]} 的失败日志，"
-                      f"正在对项目工作区应用受控修复并重新部署（第 {next_attempt}/{MAX_AI_RETRIES} 次）。\n"
-                      f"[修复问题] {problem_summary}\n"),
+            log_text=(f"[平台自动修复] 已清理任务 {failed.id[:8]} 失败留下的空托管 PostgreSQL 数据卷，"
+                      "正在重新初始化平台托管数据库并重新部署（仅此一次）。\n"),
         )
         db.add(retry)
         db.flush()
-        failed.log_text = ((failed.log_text or "") + f"\n[AI自动修复] 已创建后续修复任务 {retry.id[:8]}（第 {next_attempt}/{MAX_AI_RETRIES} 次）。\n")[-200_000:]
+        failed.log_text = ((failed.log_text or "") + f"\n[平台自动修复] 已创建托管数据卷恢复任务 {retry.id[:8]}。未修改任何用户源码或 Git 内容。\n")[-200_000:]
         db.commit()
 
 
