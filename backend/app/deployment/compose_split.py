@@ -125,7 +125,7 @@ def split_compose_runtime(
 
     # A source Nginx configuration may reference a compact/legacy upstream
     # hostname (for example ``wmsapi``) while the Compose service is named
-    # ``wms-api`` or ``backend``.  apply_safe_build_repairs adds the unique
+    # ``wms-api`` or ``backend``.  The deployment planner adds the unique
     # network alias before this split.  Preserve startup ordering here as well:
     # without it Nginx can start before Docker has attached the target service
     # to the network, fail DNS resolution and enter a needless restart loop.
