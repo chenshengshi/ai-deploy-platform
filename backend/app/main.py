@@ -33,7 +33,7 @@ from jose import JWTError, jwt
 from .ai import analyze_delete_scope, analyze_project_deployment, deployment_followup, reconcile_followup_live_state, understand
 from .audit import audit, cleanup_audit_logs as _cleanup_audit_logs
 from .audit_routes import router as audit_routes_router
-from .auth import SESSION_COOKIE_NAME, current_user, hash_password, require, token_for, user_from_token, verify_password
+from .auth import SESSION_COOKIE_NAME, current_user, require, user_from_token
 from .auth_routes import router as auth_router, validate_password
 from .user_management import router as user_management_router
 from .backup import router as backup_router, start_backup_scheduler
@@ -62,12 +62,11 @@ from .deployment.lifecycle import can_switch_to_release, is_verified_release
 from .deployment.pipeline_view import render_pipeline_steps
 from .deployer import _complete_source_compose, cleanup_registry_versions, choose_port, compose_project_name, configure_platform_gateway, delete_deployment_resources, deployment_compose_project_name, detect_frontend_api_routes, effective_project_environment, environment_values, external_integration_preflight, git_source_location, platform_gateway_node, preflight_ai_deployment_plan, project_directory, reconcile_runtime_frontend_routes, remove_project_managed_data_service, stage_source, start_deployment, stop_deployment, stop_project_data_services, verify_access
 from .experience import contains_corruption, portable_experience, prepare_new_experience
-from .login_security import clear_login_failures, enforce_login_source_limit, login_source_ip as _login_source_ip, record_login_failure
 from .node_management import (
     require_reachable_node,
     router as node_management_router,
 )
-from .models import AiConfig, AuditLog, CertificateStore, ChatMessage, ChatSession, DeployStatus, Deployment, DeploymentExperience, DeploymentPortReservation, DeploymentSettings, GitCredential, Node, PasswordHistory, Project, ProjectAccess, ProjectDomainConfig, ProjectReplica, Role, SecurityConfig, SourceType, User
+from .models import AiConfig, AuditLog, CertificateStore, ChatMessage, ChatSession, DeployStatus, Deployment, DeploymentExperience, DeploymentPortReservation, DeploymentSettings, Node, Project, ProjectAccess, ProjectDomainConfig, ProjectReplica, Role, SecurityConfig, SourceType, User
 from .runtime_cache import invalidate_runtime_cache, read_runtime_cache as _runtime_cache_read, runtime_cache_key as _runtime_cache_key, runtime_cache_lock, write_runtime_cache as _runtime_cache_write
 from .deployment.runtime_snapshot import runtime_snapshot
 from .deployment.settings import get_deployment_settings
@@ -111,27 +110,18 @@ from .runtime_topology import _NON_SCALABLE_SERVICES, _route_groups_for_services
 from .schemas import (
     AiConfigIn,
     AiConfigOut,
-    BrandingSettingsIn,
-    BrandingSettingsOut,
     ChatIn,
     ChatOut,
     DeployIn,
     DeploymentOut,
     DeploymentSettingsIn,
     DeploymentSettingsOut,
-    LoginIn,
-    PasswordChange,
     ProjectUpdate,
     ScaleProjectIn,
     SecuritySettingsIn,
     SecuritySettingsOut,
     SqlConsoleIn,
     ProjectOut,
-    TokenOut,
-    UserCreate,
-    UserOut,
-    UserProjectsUpdate,
-    UserUpdate,
 )
 from .ssh import SSHNode
 
