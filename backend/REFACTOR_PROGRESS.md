@@ -6,7 +6,7 @@
 
 - 线上地址：`http://36.250.234.182:7080`
 - 当前已上线提交：以服务器健康检查确认的版本为准。
-- 后端回归：`116 passed, 3 subtests passed`。
+- 后端回归：`120 passed, 3 subtests passed`。
 - 现有业务项目和数据未清除；后续测试采用重新发布，不删除项目。
 
 ## 已完成拆分
@@ -29,6 +29,10 @@
 - AI 模型设置：`system_settings/ai.py`。
 - 品牌与外观设置：`system_settings/branding.py`。
 - 审计、经验和保留数据：`audit_routes.py`。
+- 发布创建、发布历史和发布前计划日志：`deployment/release_routes.py`。
+- 发布详情、日志下载、网关检查、运行快照和容器重启：`deployment/inspection_routes.py`。
+- 项目运行状态、扩缩容和副本状态：`deployment/runtime_view_routes.py`。
+- 数据资源识别与受控 SQL 控制台：`project_data/resource_routes.py`。
 
 ## 2026-11-27 收尾问题
 
@@ -56,10 +60,8 @@
 ## 后续收尾顺序
 
 1. 域名、证书写入与网关策略拆分。
-2. 发布启动与回滚拆分。
-3. 源码分析、外接服务连接测试拆分。
-4. 域名、证书写入与网关策略拆分。
-5. 项目保存、发布创建与发布列表入口拆分；最终清理 `main.py` 的旧兼容实现和未使用导入。
+2. 项目基本信息保存与已运行版本的网关刷新拆分。
+3. 容器终端 WebSocket 与薄的启动/停止/回滚入口归类，随后清理 `main.py` 未使用导入。
 
 ## 2026-11-30 项目环境变量边界
 
