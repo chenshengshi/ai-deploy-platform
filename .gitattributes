@@ -1,0 +1,6 @@
+# Linux deployment entrypoints must retain LF line endings even when edited on Windows.
+*.sh text eol=lf
+deploy-classic.sh text eol=lf
+start.sh text eol=lf
+stop.sh text eol=lf
+status.sh text eol=lf
