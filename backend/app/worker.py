@@ -532,8 +532,7 @@ def main():
                     "summary": "后台执行器已恢复，正在重新接管源码任务。",
                 }, ensure_ascii=False)
         db.commit()
-    # Import lazily to avoid coupling API initialization to worker module load.
-    from .main import run_project_integration_analysis
+    from .project_data.analysis_worker import run_project_integration_analysis
     executor = ThreadPoolExecutor(max_workers=20, thread_name_prefix="yunzhou-deploy")
     active = {}
     active_sources = {}
