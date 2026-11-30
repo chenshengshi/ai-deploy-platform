@@ -40,6 +40,7 @@ from app.deployment.release_runtime import (
 from app.deployment.source_optimization import optimize_staged_sources
 from app.deployment import orchestrator
 from app.deployment.integration_reconcile import reconcile_managed_integrations as modular_reconcile_managed_integrations
+from app.deployment.data_services import _data_aliases
 from app.deployment.launch_config import _redact
 from app.deployment.architecture import (
     analyze_repository_topology as architecture_analyze_repository_topology,
@@ -57,6 +58,13 @@ from app.source_inspection import (
 
 
 class DeploymentSourceContractTests(unittest.TestCase):
+    def test_reused_data_stack_keeps_new_source_service_aliases(self):
+        aliases = _data_aliases({
+            "db": {"image": "mysql:8.4", "networks": {"data": {"aliases": ["mysql"]}}},
+            "cache": {"image": "redis:7.4", "networks": {"data": {"aliases": ["redis"]}}},
+        })
+        self.assertEqual(aliases["mysql"], {"db", "mysql"})
+        self.assertEqual(aliases["redis"], {"cache", "redis"})
     def test_orchestrator_has_its_staged_source_optimizer(self):
         """The release pipeline must import every function it invokes."""
         self.assertIs(orchestrator.optimize_staged_sources, optimize_staged_sources)

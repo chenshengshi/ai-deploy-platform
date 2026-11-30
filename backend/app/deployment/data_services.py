@@ -12,6 +12,78 @@ from .runtime_policy import data_compose_project
 from ..models import DeploymentSettings, Node, Project
 from ..ssh import SSHNode
 
+
+def _service_family(name: str, image: str = "") -> str:
+    value = f"{name} {image}".lower()
+    if "mysql" in value or "mariadb" in value or str(name).lower() in {"db", "database"}:
+        return "mysql"
+    if "postgres" in value:
+        return "postgres"
+    if "redis" in value or str(name).lower() == "cache":
+        return "redis"
+    return ""
+
+
+def _data_aliases(data_services: dict) -> dict[str, set[str]]:
+    """Collect source service names as stable DNS aliases for reused data."""
+    result: dict[str, set[str]] = {"mysql": set(), "redis": set(), "postgres": set()}
+    for name, service in data_services.items():
+        if not isinstance(service, dict):
+            continue
+        family = _service_family(str(name), str(service.get("image") or ""))
+        if not family:
+            continue
+        result[family].add(str(name))
+        networks = service.get("networks") or {}
+        if isinstance(networks, dict):
+            for config in networks.values():
+                if isinstance(config, dict):
+                    result[family].update(str(value) for value in (config.get("aliases") or []) if str(value))
+    return result
+
+
+def _ensure_running_data_aliases(ssh: SSHNode, data_project: str, aliases: dict[str, set[str]]) -> list[str]:
+    """Make a reused data stack resolve the newest source service names.
+
+    Application releases are intentionally ephemeral while project data stacks
+    are long-lived.  When a newer source calls its MySQL service ``db`` but an
+    older healthy stack called it ``crm-mysql``, attach ``db`` as a network
+    alias.  This changes only Docker DNS membership; the container and volume
+    remain intact.
+    """
+    label = shlex.quote(f"label=com.docker.compose.project={data_project}")
+    _, rows = ssh.run(
+        "for id in $(docker ps -q --filter " + label + "); do "
+        "docker inspect -f '{{.Id}}|{{.Config.Image}}|{{index .Config.Labels \"com.docker.compose.service\"}}|{{range .NetworkSettings.Networks}}{{.NetworkID}}:{{range .Aliases}}{{.}},{{end}};{{end}}' $id; done",
+        timeout=30,
+    )
+    updated: list[str] = []
+    for row in rows.splitlines():
+        item_id, _, image, service, network_data = row.split("|", 3) if row.count("|") >= 3 else ("", "", "", "", "")
+        family = _service_family(service, image)
+        wanted = aliases.get(family) or set()
+        if not item_id or not wanted:
+            continue
+        # The project data network has a deterministic name.  Docker needs a
+        # reconnect to add aliases to an already attached endpoint.
+        _, present = ssh.run(
+            "docker inspect -f '{{range .NetworkSettings.Networks}}{{range .Aliases}}{{println .}}{{end}}{{end}}' " + shlex.quote(item_id),
+            timeout=20,
+        )
+        missing = sorted(alias for alias in wanted if alias not in set(present.splitlines()))
+        if not missing:
+            continue
+        alias_args = " ".join("--alias " + shlex.quote(alias) for alias in missing)
+        command = (
+            f"docker network disconnect {shlex.quote(data_project)} {shlex.quote(item_id)} && "
+            f"docker network connect {alias_args} {shlex.quote(data_project)} {shlex.quote(item_id)}"
+        )
+        code, output = ssh.run(command, timeout=30)
+        if code:
+            raise RuntimeError("项目共享数据服务别名同步失败：" + output[-500:])
+        updated.append(f"{service or family}：" + "、".join(missing))
+    return updated
+
 def stop_project_data_services(project: Project, node: Node, db=None) -> str:
     """Stop a project's shared data containers without deleting their data.
 
@@ -138,7 +210,11 @@ def start_project_data_services(
                 # Release rollback/start must not reconcile an already healthy
                 # data stack with a historical Compose file. Even an innocent
                 # `up -d` can recreate MySQL when old service metadata differs.
-                return f"已复用健康的项目共享数据服务（{len(running_ids)} 个容器），未重建或重启"
+                aliases_updated = _ensure_running_data_aliases(
+                    ssh, data_project, _data_aliases(data_services)
+                )
+                suffix = "；已同步服务别名：" + "；".join(aliases_updated) if aliases_updated else ""
+                return f"已复用健康的项目共享数据服务（{len(running_ids)} 个容器），未重建或重启{suffix}"
         expected_services = sorted(allowed_services)
         reuse_stopped = bool(all_ids) and len(all_ids) == len(expected_services)
         if reuse_stopped:
