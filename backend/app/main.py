@@ -776,19 +776,6 @@ def test_project_integration(item_id: str, body: dict, db: Session = Depends(get
     return {"ok": True, "message": f"已从 {node.name} 验证 {service.upper()} 连接和认证均正常"}
 
 
-def list_certificates(domain: str = "", db: Session = Depends(get_db), _: User = Depends(current_user)):
-    items = _matching_certificates(db, domain.strip().lower()) if domain.strip() else db.scalars(select(CertificateStore).order_by(CertificateStore.expires_at.desc())).all()
-    auto_selected_ids = set()
-    for item in items:
-        for pattern in json.loads(item.domains_json or "[]"):
-            probe = f"certificate-check{pattern[1:]}" if pattern.startswith("*.") else pattern
-            matches = _matching_certificates(db, probe)
-            if matches:
-                auto_selected_ids.add(matches[0].id)
-    views = [_certificate_view(item, db, item.id in auto_selected_ids) for item in items]
-    return sorted(views, key=lambda value: (not bool(value["references"]), not value["auto_selected"], -datetime.fromisoformat(value["expires_at"]).timestamp()))
-
-
 @app.post("/api/certificates")
 async def upload_certificate(
     certificate: UploadFile = File(...),
@@ -931,19 +918,6 @@ async def update_certificate(
     audit(db, user, "update_certificate", "certificate", item.id, f"name={old_item[0]}->{item.name}; references={len(configs)}")
     db.commit()
     return _certificate_view(item, db)
-
-
-def delete_certificate(certificate_id: str, db: Session = Depends(get_db), user: User = Depends(require(Role.admin))):
-    item = db.get(CertificateStore, certificate_id)
-    if not item:
-        raise HTTPException(404, "证书不存在")
-    references = int(db.scalar(select(func.count()).select_from(ProjectDomainConfig).where(ProjectDomainConfig.certificate_id == item.id)) or 0)
-    if references:
-        raise HTTPException(409, f"该证书仍被 {references} 个项目使用，不能删除")
-    db.delete(item)
-    audit(db, user, "delete_certificate", "certificate", certificate_id, item.name)
-    db.commit()
-    return {"ok": True}
 
 
 def _normalize_visit_path(value: object) -> str:
