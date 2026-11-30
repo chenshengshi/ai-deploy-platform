@@ -28,6 +28,7 @@ from .bootstrap.startup import startup
 from .certificates import _certificate_view, _domain_matches_pattern, _matching_certificates, _save_shared_certificate, _validated_certificate_material
 from .certificate_routes import router as certificate_routes_router
 from .chat.deployment_followup import deployment_ai_followup_service
+from .chat.deployment_followup_routes import router as deployment_followup_routes_router
 from .chat.routes import router as chat_routes_router
 from .chat.service import chat_service
 from .config import decrypt, encrypt, settings
@@ -137,6 +138,7 @@ app.include_router(inspection_routes_router)
 app.include_router(runtime_view_routes_router)
 app.include_router(lifecycle_routes_router)
 app.include_router(chat_routes_router)
+app.include_router(deployment_followup_routes_router)
 app.include_router(ai_settings_router)
 app.include_router(audit_routes_router)
 app.include_router(node_management_router)
@@ -1174,17 +1176,6 @@ async def save_project_domain_config(
     audit(db, user, "configure_domain", "project", item_id, f"domain={domain}; http={http_port}; https={https_enabled}:{https_port}; redirect={redirect_https}")
     db.commit()
     return get_project_domain_config(item_id, db, user)
-
-
-
-
-@app.get("/api/deployments/{item_id}/ai-followup")
-def deployment_ai_followup(item_id: str, db: Session = Depends(get_db), user: User = Depends(current_user)):
-    return deployment_ai_followup_service(item_id, db, user)
-
-
-
-
 
 
 
