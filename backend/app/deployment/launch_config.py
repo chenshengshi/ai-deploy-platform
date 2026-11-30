@@ -1,4 +1,4 @@
-"""Read and redact the effective files used to launch a release."""
+"""Read the effective files used to launch a release."""
 
 from __future__ import annotations
 
@@ -16,13 +16,6 @@ from ..models import Deployment, Node, Project
 from ..ssh import SSHNode
 from .naming import project_directory
 
-_SECRET_WORDS = ("password", "secret", "token", "key", "credential", "salt")
-_YAML_SECRET = re.compile(
-    r"^(\s*(?:[-]\s*)?[A-Za-z_][A-Za-z0-9_.-]*(?:password|secret|token|key|credential|salt)[A-Za-z0-9_.-]*\s*[:=]\s*)(.*)$",
-    re.I,
-)
-
-
 def _file_type(relative: str) -> str:
     lowered = relative.lower()
     if Path(relative).name.startswith(".env"):
@@ -35,20 +28,10 @@ def _file_type(relative: str) -> str:
 
 
 def _redact(relative: str, text: str) -> str:
-    safe_lines = []
-    for line in text.splitlines():
-        if Path(relative).name.startswith(".env") and "=" in line and not line.lstrip().startswith("#"):
-            key, value = line.split("=", 1)
-            safe_lines.append(f"{key}={'******' if any(word in key.lower() for word in _SECRET_WORDS) else value}")
-            continue
-        match = _YAML_SECRET.match(line)
-        env_match = re.match(
-            r"^(\s*(?:ENV|ARG)\s+[A-Za-z_][A-Za-z0-9_.-]*(?:PASSWORD|SECRET|TOKEN|KEY|CREDENTIAL|SALT)[A-Za-z0-9_.-]*[=\s]+)(.*)$",
-            line,
-            re.I,
-        )
-        safe_lines.append(f"{match.group(1)}******" if match else (f"{env_match.group(1)}******" if env_match else line))
-    return "\n".join(safe_lines)
+    # Release-file inspection is a signed-in, read-only operator tool. Show
+    # the exact values supplied to the runtime so the configuration can be
+    # audited without a misleading masked view.
+    return text
 
 
 def _snapshot_files(item_id: str) -> tuple[dict, list[dict]]:
@@ -143,22 +126,7 @@ def deployment_launch_config_service(item_id: str, db: Session):
             "-o -name '.env*' -o -name 'nginx.conf' -o -name 'default.conf' \\) -print | head -n 40",
             timeout=30,
         )
-    secret_words = _SECRET_WORDS
-    # The generated Compose file is useful for diagnostics, but it may contain
-    # literal credentials as either YAML values or KEY=VALUE environment items.
-    # Keep the endpoint read-only and redact those values before returning it.
-    redacted_content_lines = []
-    yaml_secret = _YAML_SECRET
-    for line in content.splitlines():
-        match = yaml_secret.match(line)
-        redacted_content_lines.append(f"{match.group(1)}******" if match else line)
-    content = "\n".join(redacted_content_lines)
-    env_lines = []
-    for line in env_output.splitlines():
-        if "=" not in line or line.lstrip().startswith("#"):
-            continue
-        key, value = line.split("=", 1)
-        env_lines.append(f"{key}={'******' if any(word in key.lower() for word in secret_words) else value}")
+    env_lines = [line for line in env_output.splitlines() if "=" in line or line.lstrip().startswith("#")]
     listed_relatives = {
         remote_path[len(actual_dir.rstrip("/")) + 1:]
         for remote_path in (line.strip() for line in file_listing.splitlines() if line.strip())
@@ -184,26 +152,6 @@ def deployment_launch_config_service(item_id: str, db: Session):
                 except Exception:
                     continue
                 text_value = raw.decode("utf-8", "replace")
-                if Path(relative).name.startswith(".env"):
-                    safe_lines = []
-                    for line in text_value.splitlines():
-                        if "=" not in line or line.lstrip().startswith("#"):
-                            safe_lines.append(line)
-                            continue
-                        key, value = line.split("=", 1)
-                        safe_lines.append(f"{key}={'******' if any(word in key.lower() for word in secret_words) else value}")
-                    text_value = "\n".join(safe_lines)
-                else:
-                    safe_lines = []
-                    for line in text_value.splitlines():
-                        match = yaml_secret.match(line)
-                        env_match = re.match(
-                            r"^(\s*(?:ENV|ARG)\s+[A-Za-z_][A-Za-z0-9_.-]*(?:PASSWORD|SECRET|TOKEN|KEY|CREDENTIAL)[A-Za-z0-9_.-]*[=\s]+)(.*)$",
-                            line,
-                            re.I,
-                        )
-                        safe_lines.append(f"{match.group(1)}******" if match else (f"{env_match.group(1)}******" if env_match else line))
-                    text_value = "\n".join(safe_lines)
                 lowered = relative.lower()
                 file_type = "environment" if Path(relative).name.startswith(".env") else (
                     "compose" if lowered.endswith((".yml", ".yaml")) else (

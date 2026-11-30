@@ -6540,7 +6540,6 @@ function DeploymentDetail({ item, onClose, onConfigureDomain, onChanged }) {
     [copiedConfig, setCopiedConfig] = useState(""),
     [launchConfig, setLaunchConfig] = useState(null),
     [launchFilePath, setLaunchFilePath] = useState(""),
-    [revealLaunchSecrets, setRevealLaunchSecrets] = useState(false),
     [scaleNotice, setScaleNotice] = useState(""),
     [stageLoading, setStageLoading] = useState(false),
     [followStageLog, setFollowStageLog] = useState(true),
@@ -6627,7 +6626,7 @@ function DeploymentDetail({ item, onClose, onConfigureDomain, onChanged }) {
   useEffect(() => {
     if (!data.release || data.status === "queued") return undefined;
     const timer = setTimeout(() => {
-      api(`/deployments/${item.id}/launch-config${revealLaunchSecrets ? "?reveal_secrets=true" : ""}`)
+      api(`/deployments/${item.id}/launch-config`)
         .then((result) => {
           setLaunchConfig(result);
           setLaunchFilePath((current) => current && result.files?.some((file) => file.path === current)
@@ -6637,7 +6636,7 @@ function DeploymentDetail({ item, onClose, onConfigureDomain, onChanged }) {
         .catch(() => setLaunchConfig(null));
     }, 300);
     return () => clearTimeout(timer);
-  }, [item.id, data.status, data.release, revealLaunchSecrets]);
+  }, [item.id, data.status, data.release]);
   useEffect(() => {
     if (data.status !== "stopped") return;
     setRecoveryLoading(true);
@@ -7099,8 +7098,7 @@ function DeploymentDetail({ item, onClose, onConfigureDomain, onChanged }) {
               <div><span>启动方式</span><b>{launchConfig.type === "compose" ? "Docker Compose" : "Dockerfile / Docker Run"}</b></div>
             </div>
             <div className="stage-log-head"><b>本次发布涉及的文件</b><span />
-              {launchConfig.can_reveal_secrets && <button className="ghost" onClick={() => setRevealLaunchSecrets((value) => !value)}>{launchConfig.secrets_revealed ? "隐藏敏感值" : "显示敏感值"}</button>}
-              <small>{launchConfig.secrets_revealed ? "敏感值已显示 · 只读" : "敏感值已隐藏 · 只读"}</small>
+              <small>完整配置 · 只读</small>
             </div>
             <div className="runtime-section-tabs deployment-file-tabs">
               {[...visibleLaunchFiles]
@@ -7219,7 +7217,7 @@ function DeploymentDetail({ item, onClose, onConfigureDomain, onChanged }) {
           <pre className="logs stage-log launch-command-line">{launchConfig.command}</pre>
           <div className="stage-log-head"><b>编排文件（只读）</b><button className="ghost" onClick={() => copyConfigText("compose", launchConfig.content)}><Copy />{copiedConfig === "compose" ? "已复制" : "复制"}</button></div>
           <pre className="logs stage-log">{launchConfig.content}</pre>
-          {launchConfig.environment && <><div className="stage-log-head"><b>运行环境摘要（敏感值已隐藏）</b></div><pre className="logs stage-log">{launchConfig.environment}</pre></>}
+          {launchConfig.environment && <><div className="stage-log-head"><b>运行环境摘要（只读）</b></div><pre className="logs stage-log">{launchConfig.environment}</pre></>}
         </div>
       )}
       {runtimeSection === "launch" && !launchConfig && (

@@ -195,18 +195,18 @@ class DeploymentSourceContractTests(unittest.TestCase):
         duplicates = sorted(route for route in set(routes) if routes.count(route) > 1)
         self.assertEqual(duplicates, [])
 
-    def test_launch_config_redacts_env_yaml_and_docker_secrets(self):
+    def test_launch_config_preserves_exact_read_only_values(self):
         self.assertEqual(
             _redact(".env.runtime", "VISIBLE=1\nDB_PASSWORD=unsafe\nIP_HASH_SALT=unsafe"),
-            "VISIBLE=1\nDB_PASSWORD=******\nIP_HASH_SALT=******",
+            "VISIBLE=1\nDB_PASSWORD=unsafe\nIP_HASH_SALT=unsafe",
         )
         rendered = _redact(
             "compose.yml",
             "environment:\n  SESSION_SECRET: unsafe\n  PUBLIC_VALUE: visible",
         )
-        self.assertIn("SESSION_SECRET: ******", rendered)
+        self.assertIn("SESSION_SECRET: unsafe", rendered)
         self.assertIn("PUBLIC_VALUE: visible", rendered)
-        self.assertEqual(_redact("Dockerfile", "ARG API_TOKEN=unsafe"), "ARG API_TOKEN=******")
+        self.assertEqual(_redact("Dockerfile", "ARG API_TOKEN=unsafe"), "ARG API_TOKEN=unsafe")
 
     def test_release_lifecycle_uses_modular_implementations(self):
         self.assertIs(start_deployment, modular_start_deployment)

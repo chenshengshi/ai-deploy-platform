@@ -2214,6 +2214,31 @@ def central_build_and_distribute(
         # The source repository's Dockerfile/Compose files are references.
         # Only the platform-generated runtime files may enter image packaging.
         if build_type == "compose":
+            # Late generic packaging can create a runtime-only Dockerfile
+            # after the early context preparation has already run. Its COPY
+            # inputs are completed build products (for example web/dist or a
+            # module build directory), and source .dockerignore commonly
+            # excludes those paths. Reconcile the final Compose files here,
+            # immediately before Docker receives the context, rather than
+            # relying on the earlier source-stage pass.
+            final_packaging_document = yaml.safe_load(
+                (Path(work) / build_file).read_text(encoding="utf-8", errors="ignore")
+            ) or {}
+            restored_final_inputs: list[str] = []
+            for final_service in (final_packaging_document.get("services") or {}).values():
+                if not isinstance(final_service, dict) or not final_service.get("build"):
+                    continue
+                final_build = final_service["build"]
+                final_build = {"context": final_build} if isinstance(final_build, str) else dict(final_build)
+                final_context = (Path(work) / str(final_build.get("context") or ".")).resolve()
+                final_dockerfile = final_context / str(final_build.get("dockerfile") or "Dockerfile")
+                restored_final_inputs.extend(ensure_generated_copy_inputs(final_context, final_dockerfile))
+            if restored_final_inputs:
+                log(
+                    deployment.id,
+                    "[构建上下文] 已为最终运行镜像保留构建产物："
+                    + "、".join(dict.fromkeys(restored_final_inputs)) + "。\n",
+                )
             validate_runtime_only_dockerfiles(work, build_file, compose_override)
             # Role/artifact types are a hard contract, not a best-effort
             # heuristic. A static frontend can only run on Nginx and a Java

@@ -222,7 +222,7 @@ def validate_runtime_only_dockerfiles(work: str, build_file: str, compose_overri
 
 
 def snapshot_deployment_files(deployment_id: str, work: str, build_file: str) -> None:
-    """Persist a small, redacted copy of the files that define one release."""
+    """Persist the small, read-only release file set used for one deployment."""
     root = Path(work)
     destination = Path(settings.upload_root) / "deployment-files" / deployment_id
     shutil.rmtree(destination, ignore_errors=True)
@@ -247,21 +247,15 @@ def snapshot_deployment_files(deployment_id: str, work: str, build_file: str) ->
         candidates.append((relative, path))
         if len(candidates) >= 40:
             break
-    secret_pattern = re.compile(r"(password|secret|token|credential|private[_-]?key)", re.I)
     manifest = []
     for relative, source in candidates:
         raw = source.read_bytes()
-        text_value = raw.decode("utf-8", "replace")
-        safe_lines = []
-        for line in text_value.splitlines():
-            env_match = re.match(r"^(\s*(?:[-]\s*)?(?:ENV\s+|ARG\s+)?([A-Za-z_][A-Za-z0-9_.-]*)\s*[:=]\s*)(.*)$", line, re.I)
-            if env_match and secret_pattern.search(env_match.group(2)):
-                safe_lines.append(env_match.group(1) + "******")
-            else:
-                safe_lines.append(line)
         output = destination / relative
         output.parent.mkdir(parents=True, exist_ok=True)
-        output.write_text("\n".join(safe_lines), encoding="utf-8")
+        # This is a deployment record visible only to signed-in platform users.
+        # Preserve the exact generated file so operators can verify what was
+        # actually launched; project credentials stay encrypted in the database.
+        output.write_bytes(raw)
         manifest.append({
             "path": relative.as_posix(),
             "used": relative.as_posix() == build_file,

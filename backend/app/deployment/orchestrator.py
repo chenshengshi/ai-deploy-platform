@@ -30,6 +30,7 @@ from ..models import (
     Node,
     Project,
     ProjectDomainConfig,
+    User,
 )
 from ..source_inspection import detect_frontend_api_routes, dockerfile_base_images
 from ..ssh import SSHNode
@@ -67,9 +68,11 @@ from .plan_fingerprint import actionable_plan_fingerprint
 from .ports import choose_node_port as _choose_node_port
 from .release_runtime import stop_deployment
 from .runtime_ports import project_traffic_plan as _project_traffic_plan, traffic_service_roles as _traffic_service_roles
+from .scaling import scale_project_service_all
 from .source_staging import stage_source
 from .source_optimization import optimize_staged_sources
 from .login_info import normalize_login_info
+from ..schemas import ScaleProjectIn
 
 def choose_node_port(
     db, node: Node, preferred: int | None, reserved: set[int] | None = None,
@@ -1264,14 +1267,11 @@ def execute(deployment_id: str) -> None:
             # Retire replicas from the previous release and keep the new release
             # single-instance until the user explicitly scales it from Runtime.
             try:
-                from ..main import scale_project
-                from ..schemas import ScaleProjectIn
-                from ..models import User
                 # Automatic post-deploy work is still part of the original
                 # user's operation. Never attribute it to an arbitrary admin.
                 operator = db.get(User, dep.requested_by)
                 if operator:
-                    result = scale_project(project.id, ScaleProjectIn(replicas=1), db, operator)
+                    result = scale_project_service_all(project.id, ScaleProjectIn(replicas=1), db, operator)
                     dep = db.get(Deployment, deployment_id)
                     access = result.get("access_url") or access
                     log(dep.id, f"[单实例验证] 已就绪 1/1；如需负载均衡，请在运行服务中手动增加实例。入口 {access}\n")
