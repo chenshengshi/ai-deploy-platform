@@ -497,10 +497,17 @@ def main():
                     release_ports=True,
                 )
                 dep.status = DeployStatus.stopped
+                # A worker restart terminates an in-flight release.  This is
+                # a terminal deployment event, not an ongoing runtime state.
+                # Without this timestamp the UI keeps calculating from
+                # ``started_at`` to "now", making a two-minute deployment
+                # appear to have taken hours after it has been stopped.
+                dep.finished_at = datetime.now(timezone.utc)
                 dep.error = None
                 dep.log_text = ((dep.log_text or "") + f"\n[恢复] 执行器重启，已安全终止中断任务。{result}\n")[-200_000:]
             except Exception as exc:
                 dep.status = DeployStatus.failed
+                dep.finished_at = datetime.now(timezone.utc)
                 dep.error = f"执行器重启后的远端清理失败：{exc}"
                 dep.log_text = ((dep.log_text or "") + f"\n[恢复失败] {dep.error}\n")[-200_000:]
             # Helper build containers run on the central builder, not on the

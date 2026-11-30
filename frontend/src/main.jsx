@@ -432,7 +432,11 @@ function deploymentDuration(item) {
   const start = item?.started_at || item?.created_at;
   if (!start) return "—";
   const terminal = ["success", "failed", "stopped"].includes(item.status);
-  const end = terminal && item.finished_at ? new Date(item.finished_at) : new Date();
+  // A terminal release must never be measured through the present moment.
+  // Older records created before finished_at was enforced have no reliable
+  // end time, so call that out instead of showing an ever-growing false cost.
+  if (terminal && !item?.finished_at) return "耗时未记录";
+  const end = terminal ? new Date(item.finished_at) : new Date();
   const seconds = Math.max(0, Math.floor((end - new Date(start)) / 1000));
   const hours = Math.floor(seconds / 3600);
   const minutes = Math.floor((seconds % 3600) / 60);
