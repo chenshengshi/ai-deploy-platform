@@ -106,6 +106,25 @@ class DeploymentSourceContractTests(unittest.TestCase):
         self.assertEqual(deploy.__module__, "app.deployment.release_routes")
         self.assertEqual(list_deployments.__module__, "app.deployment.release_routes")
 
+    def test_release_inspection_routes_are_modularized_once(self):
+        from app.deployment.inspection_routes import restart_deployment_runtime_action
+        from app import main
+
+        self.assertIs(main._restart_deployment_runtime, restart_deployment_runtime_action)
+        routes = [
+            (route.path, method)
+            for route in app.routes
+            for method in (getattr(route, "methods", None) or set())
+        ]
+        for route in (
+            ("/api/deployments/{item_id}", "GET"),
+            ("/api/deployments/{item_id}/logs/download", "GET"),
+            ("/api/deployments/{item_id}/gateway-config", "GET"),
+            ("/api/deployments/{item_id}/runtime", "GET"),
+            ("/api/deployments/{item_id}/restart", "POST"),
+        ):
+            self.assertEqual(routes.count(route), 1, route)
+
     def test_node_management_routes_are_registered_once(self):
         routes = [
             (route.path, method)
