@@ -8752,8 +8752,8 @@ function OpenApiTokenSettings({ notify }) {
       <KeyRound /><div><h3>系统对系统的部署凭证</h3><p>Token 仅在新建或重置时显示一次。可选一年有效或永久有效，停用后立即失效。</p></div>
     </div>
     {!items ? <div className="panel settings-loading"><LoaderCircle className="spin" /> 正在读取 Token…</div> : items.length ? (
-      <div className="panel table-panel"><table><thead><tr><th>名称</th><th>Token 标识</th><th>状态</th><th>有效期</th><th>最近使用</th><th>操作</th></tr></thead><tbody>
-        {items.map((item) => <tr key={item.id}><td><b>{item.name}</b></td><td><code>{item.token_prefix}…</code></td><td><Badge tone={item.active ? "success" : "muted"}>{item.active ? "正常" : "已停用"}</Badge></td><td>{item.expires_at ? time(item.expires_at) : "永久有效"}</td><td>{item.last_used_at ? time(item.last_used_at) : "尚未使用"}</td><td className="table-actions"><button disabled={busy} onClick={() => toggle(item)}>{item.active ? "停用" : "启用"}</button><button disabled={busy} onClick={() => rotate(item)}>重置</button><button className="danger-link" disabled={busy} onClick={() => remove(item)}><Trash2 /> 删除</button></td></tr>)}
+      <div className="panel table-panel open-api-token-table"><table><thead><tr><th>名称</th><th>Token 标识</th><th>状态</th><th>有效期</th><th>最近使用</th><th>操作</th></tr></thead><tbody>
+        {items.map((item) => <tr key={item.id}><td><b>{item.name}</b></td><td><code>{item.token_prefix}…</code></td><td><span className={`badge ${item.active ? "success" : "muted"}`}><i />{item.active ? "正常" : "已停用"}</span></td><td>{item.expires_at ? time(item.expires_at) : "永久有效"}</td><td>{item.last_used_at ? time(item.last_used_at) : "尚未使用"}</td><td><div className="open-api-token-actions"><button disabled={busy} onClick={() => toggle(item)}>{item.active ? "停用" : "启用"}</button><button disabled={busy} onClick={() => rotate(item)}>重置</button><button className="danger-link" disabled={busy} onClick={() => remove(item)}><Trash2 /> 删除</button></div></td></tr>)}
       </tbody></table></div>
     ) : <Empty icon={KeyRound} text="还没有开放接口 Token" />}
     {creating && <Modal title="新增开放接口 Token" onClose={() => !busy && setCreating(false)}>

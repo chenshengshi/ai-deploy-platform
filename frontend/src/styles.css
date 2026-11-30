@@ -496,6 +496,48 @@ tbody tr:last-child td {
 .badge.muted {
   color: #77808f;
 }
+.open-api-token-table {
+  overflow-x: auto;
+}
+.open-api-token-table table {
+  min-width: 900px;
+}
+.open-api-token-table th,
+.open-api-token-table td {
+  white-space: nowrap;
+  vertical-align: middle;
+}
+.open-api-token-table td:last-child {
+  min-width: 220px;
+}
+.open-api-token-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.open-api-token-actions button {
+  flex: 0 0 auto;
+  min-height: 34px;
+  padding: 6px 11px;
+}
+.secret-value {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 18px;
+}
+.secret-value input {
+  min-width: 0;
+  flex: 1;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+}
+.secret-value button {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
 .empty {
   min-height: 300px;
   display: flex;
