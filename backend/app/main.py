@@ -67,6 +67,7 @@ from .deployment.registry import router as registry_router
 from .deployment.deletion import router as deployment_deletion_router
 from .project_data.integration_analysis import analyze_project_integrations_service, remember_analysis_outcome, _source_workspace_metadata
 from .project_data.analysis_worker import run_project_integration_analysis
+from .project_data.analysis_routes import router as analysis_routes_router
 from .project_data.integration_verification import router as integration_test_router
 from .project_data.database_operations import (
     _execute_project_data_change,
@@ -134,6 +135,7 @@ app.include_router(branding_settings_router)
 app.include_router(auth_router)
 app.include_router(user_management_router)
 app.include_router(integration_test_router)
+app.include_router(analysis_routes_router)
 
 
 @app.post("/api/chat", response_model=ChatOut)
@@ -521,29 +523,6 @@ def update_project_data_exposure(
     return {"ok": True, "items": _exposure_result(item, deployment, db)}
 
 
-
-
-@app.post("/api/projects/{item_id}/integration-analysis")
-def analyze_project_integrations(item_id: str, db: Session = Depends(get_db), user: User = Depends(require(Role.admin, Role.deployer))):
-    return analyze_project_integrations_service(item_id, db, user)
-
-
-@app.post("/api/projects/{item_id}/integration-analysis/background")
-def analyze_project_integrations_background(item_id: str, tasks: BackgroundTasks, db: Session = Depends(get_db), user: User = Depends(require(Role.admin, Role.deployer))):
-    item = db.get(Project, item_id)
-    if not item:
-        raise HTTPException(404, "项目不存在")
-    previous = item.source_analysis or {}
-    state = {
-        "status": "queued", "phase": "queued", "progress": 5,
-        "summary": "项目已保存，等待后台拉取源码。" if item.source_type == SourceType.git else "源码已上传，等待后台分析。",
-        "queued_at": datetime.now(timezone.utc).isoformat(),
-        "previous_error": previous.get("error") or ((previous.get("preflight") or {}).get("execution") or {}).get("error"),
-    }
-    item.integration_analysis_json = json.dumps(state, ensure_ascii=False)
-    db.commit()
-    tasks.add_task(run_project_integration_analysis, item.id, user.id)
-    return state
 
 
 @app.put("/api/certificates/{certificate_id}")
