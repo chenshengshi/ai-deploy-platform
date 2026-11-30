@@ -8692,6 +8692,7 @@ function OpenApiTokenSettings({ notify }) {
   const [creating, setCreating] = useState(false);
   const [busy, setBusy] = useState(false);
   const [secret, setSecret] = useState(null);
+  const [confirm, setConfirm] = useState(null);
   const [form, setForm] = useState({ name: "", expires: "365" });
   const load = () => api("/settings/open-api/tokens").then(setItems).catch((error) => notify(error.message, "error"));
   useEffect(load, []);
@@ -8730,17 +8731,15 @@ function OpenApiTokenSettings({ notify }) {
     catch (error) { notify(error.message, "error"); } finally { setBusy(false); }
   };
   const rotate = async (item) => {
-    if (!window.confirm(`重置“${item.name}”后，旧 Token 会立即失效。确定继续吗？`)) return;
     setBusy(true);
     try {
       const result = await api(`/settings/open-api/tokens/${item.id}/rotate`, { method: "POST", body: JSON.stringify({ name: item.name, expires_in_days: item.expires_at ? 365 : null }) });
-      setSecret(result); load();
+      setSecret(result); setConfirm(null); load();
     } catch (error) { notify(error.message, "error"); } finally { setBusy(false); }
   };
   const remove = async (item) => {
-    if (!window.confirm(`确定删除“${item.name}”吗？删除后该系统将无法继续调用云舟。`)) return;
     setBusy(true);
-    try { await api(`/settings/open-api/tokens/${item.id}`, { method: "DELETE" }); load(); }
+    try { await api(`/settings/open-api/tokens/${item.id}`, { method: "DELETE" }); setConfirm(null); load(); }
     catch (error) { notify(error.message, "error"); } finally { setBusy(false); }
   };
   return <>
@@ -8753,7 +8752,7 @@ function OpenApiTokenSettings({ notify }) {
     </div>
     {!items ? <div className="panel settings-loading"><LoaderCircle className="spin" /> 正在读取 Token…</div> : items.length ? (
       <div className="panel table-panel open-api-token-table"><table><thead><tr><th>名称</th><th>Token 标识</th><th>状态</th><th>有效期</th><th>最近使用</th><th>操作</th></tr></thead><tbody>
-        {items.map((item) => <tr key={item.id}><td><b>{item.name}</b></td><td><code>{item.token_prefix}…</code></td><td><span className={`badge ${item.active ? "success" : "muted"}`}><i />{item.active ? "正常" : "已停用"}</span></td><td>{item.expires_at ? time(item.expires_at) : "永久有效"}</td><td>{item.last_used_at ? time(item.last_used_at) : "尚未使用"}</td><td><div className="open-api-token-actions"><button disabled={busy} onClick={() => toggle(item)}>{item.active ? "停用" : "启用"}</button><button disabled={busy} onClick={() => rotate(item)}>重置</button><button className="danger-link" disabled={busy} onClick={() => remove(item)}><Trash2 /> 删除</button></div></td></tr>)}
+        {items.map((item) => <tr key={item.id}><td><b>{item.name}</b></td><td><code>{item.token_prefix}…</code></td><td><span className={`badge ${item.active ? "success" : "muted"}`}><i />{item.active ? "正常" : "已停用"}</span></td><td>{item.expires_at ? time(item.expires_at) : "永久有效"}</td><td>{item.last_used_at ? time(item.last_used_at) : "尚未使用"}</td><td><div className="open-api-token-actions"><button disabled={busy} onClick={() => toggle(item)}>{item.active ? "停用" : "启用"}</button><button disabled={busy} onClick={() => setConfirm({ kind: "rotate", item })}>重置</button><button className="danger-link" disabled={busy} onClick={() => setConfirm({ kind: "delete", item })}><Trash2 /> 删除</button></div></td></tr>)}
       </tbody></table></div>
     ) : <Empty icon={KeyRound} text="还没有开放接口 Token" />}
     {creating && <Modal title="新增开放接口 Token" onClose={() => !busy && setCreating(false)}>
@@ -8765,6 +8764,25 @@ function OpenApiTokenSettings({ notify }) {
       <div className="secret-value"><input readOnly value={secret.token} onFocus={(event) => event.currentTarget.select()} aria-label="完整 Token" /><button onClick={() => copy(secret.token)}><Copy /> 复制</button></div>
       <div className="modal-actions"><button className="primary" onClick={() => setSecret(null)}>我已保存</button></div>
     </Modal>}
+    {confirm?.kind === "rotate" && <ConfirmDialog
+      busy={busy}
+      title="重置开放接口 Token"
+      text={`确定重置“${confirm.item.name}”吗？`}
+      description="旧 Token 会立即失效。请把新 Token 更新到应用工坊服务器后再继续调用。"
+      confirmText="确认重置"
+      onClose={() => !busy && setConfirm(null)}
+      onConfirm={() => rotate(confirm.item)}
+    />}
+    {confirm?.kind === "delete" && <ConfirmDialog
+      danger
+      busy={busy}
+      title="删除开放接口 Token"
+      text={`确定删除“${confirm.item.name}”吗？`}
+      description="删除后该系统将无法继续调用云舟；如需恢复，请重新创建并配置新的 Token。"
+      confirmText="确认删除"
+      onClose={() => !busy && setConfirm(null)}
+      onConfirm={() => remove(confirm.item)}
+    />}
   </>;
 }
 
