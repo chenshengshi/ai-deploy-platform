@@ -102,6 +102,7 @@ from .system_settings.ai import router as ai_settings_router
 from .system_settings.network import router as network_settings_router
 from .system_settings.deployment import router as deployment_settings_router
 from .system_settings.security import get_security_config, router as security_settings_router
+from .system_settings.branding import router as branding_settings_router
 from .runtime_scaling import _next_service_instance_name, _replicas_for_scale_down, _service_instance_prefix, _service_instance_sequence
 from .runtime_topology import _NON_SCALABLE_SERVICES, _route_groups_for_services, _runtime_entry_is_data, _runtime_entry_is_running, _service_role, _traffic_plan
 from .schemas import (
@@ -160,6 +161,7 @@ app.include_router(project_runtime_config_router)
 app.include_router(network_settings_router)
 app.include_router(deployment_settings_router)
 app.include_router(security_settings_router)
+app.include_router(branding_settings_router)
 
 
 @app.post("/api/chat", response_model=ChatOut)
@@ -259,43 +261,6 @@ def validate_password(value: str, policy: SecurityConfig, db: Session, user: Use
 @app.get("/api/health")
 def health():
     return {"status": "ok", "name": settings.app_name}
-
-
-def branding_out(item: DeploymentSettings) -> BrandingSettingsOut:
-    return BrandingSettingsOut(
-        system_name=item.system_name or "自助发布平台",
-        short_name=item.short_name or "自助发布",
-        system_subtitle=item.system_subtitle or "应用交付平台",
-        login_slogan=item.login_slogan or "一句话，把项目安全发布到服务器",
-        logo_data_url=item.logo_data_url or "",
-        favicon_data_url=item.favicon_data_url or "",
-    )
-
-
-@app.get("/api/branding", response_model=BrandingSettingsOut)
-def read_branding(db: Session = Depends(get_db)):
-    return branding_out(get_deployment_settings(db))
-
-
-@app.put("/api/settings/branding", response_model=BrandingSettingsOut)
-def update_branding(body: BrandingSettingsIn, db: Session = Depends(get_db), user: User = Depends(require(Role.admin))):
-    allowed_image = re.compile(r"^data:image/(?:png|jpeg|webp|x-icon|vnd\.microsoft\.icon);base64,", re.I)
-    for label, value in (("Logo", body.logo_data_url), ("页签图标", body.favicon_data_url)):
-        if value and not allowed_image.match(value):
-            raise HTTPException(400, f"{label}仅支持 PNG、JPG、WebP 或 ICO 图片")
-        if value and len(value) > 2_800_000:
-            raise HTTPException(413, f"{label}不能超过 2 MB")
-    item = get_deployment_settings(db)
-    item.system_name = body.system_name.strip()
-    item.short_name = body.short_name.strip()
-    item.system_subtitle = body.system_subtitle.strip()
-    item.login_slogan = body.login_slogan.strip()
-    item.logo_data_url = body.logo_data_url
-    item.favicon_data_url = body.favicon_data_url
-    audit(db, user, "update_branding", "system", detail=item.system_name)
-    db.commit()
-    db.refresh(item)
-    return branding_out(item)
 
 
 @app.post("/api/auth/login", response_model=TokenOut)
