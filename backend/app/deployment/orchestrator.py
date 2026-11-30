@@ -44,6 +44,7 @@ from .compose_plan import _compose_route_groups, prepare_compose_image_override
 from .compose_split import split_compose_runtime
 from .execution_control import DeploymentCancelled, ensure_active
 from .execution_log import ANSI_RE, log, log_stage, tracked_run
+from .data_services import _data_aliases, _ensure_running_data_aliases
 from .gateway import (
     configure_platform_gateway,
     platform_gateway_node,
@@ -691,7 +692,19 @@ def execute(deployment_id: str) -> None:
                             )
                             healthy_code, _ = ssh.run(healthy_data_probe, timeout=30)
                             if healthy_code == 0:
-                                log(dep.id, "[数据服务] 已复用健康的项目固定数据服务，本次版本切换不重建数据库或数据卷。\n")
+                                data_document = yaml.safe_load(
+                                    (Path(work) / data_file).read_text(encoding="utf-8", errors="ignore")
+                                ) or {}
+                                aliases_updated = _ensure_running_data_aliases(
+                                    ssh,
+                                    data_project,
+                                    _data_aliases(data_document.get("services") or {}),
+                                )
+                                alias_note = (
+                                    "；已同步服务别名：" + "；".join(aliases_updated)
+                                    if aliases_updated else ""
+                                )
+                                log(dep.id, "[数据服务] 已复用健康的项目固定数据服务，本次版本切换不重建数据库或数据卷" + alias_note + "。\n")
                             else:
                                 reconcile_data = (
                                     f"cd {shlex.quote(remote_dir)} && "
