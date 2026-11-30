@@ -73,6 +73,7 @@ from .deployment.runtime_snapshot import runtime_snapshot
 from .deployment.settings import get_deployment_settings
 from .deployment.view_service import deployment_view, make_deployment_plan
 from .deployment.plan_route import router as deployment_plan_router
+from .deployment.retry_route import router as deployment_retry_router
 from .deployment.scaling import scale_project_service_all, scale_single_service
 from .deployment.launch_config import deployment_launch_config_service
 from .deployment.container_access import (
@@ -144,6 +145,7 @@ app.add_middleware(
 )
 app.include_router(backup_router)
 app.include_router(deployment_plan_router)
+app.include_router(deployment_retry_router)
 app.include_router(certificate_routes_router)
 app.include_router(container_access_router)
 app.include_router(registry_router)
@@ -2306,7 +2308,6 @@ def stop_project_runtime(item_id: str, db: Session = Depends(get_db), user: User
     return {"ok": True, "verified": True, "output": "；".join(filter(None, outputs))}
 
 
-@app.post("/api/deployments/{item_id}/retry", response_model=DeploymentOut)
 def retry_deployment(item_id: str, db: Session = Depends(get_db), user: User = Depends(require(Role.admin, Role.deployer))):
     previous = db.get(Deployment, item_id)
     if not previous:
