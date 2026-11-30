@@ -78,8 +78,21 @@ def environment_with_integration_policy(project: Project, text: str | None) -> d
 def effective_project_environment(project: Project) -> str:
     managed_values = environment_values((project.managed_env_text or "").strip())
     user_values = environment_values((decrypt(project.env_text_encrypted) or "").strip())
+    merged_values = {**managed_values, **user_values}
+    # A project that retains an external integration owns its connection
+    # values. Old managed aliases can remain after a previous managed release;
+    # they must not silently win over the project's real MYSQL_ / DB_ values.
+    # Drop only the stale managed platform aliases, then derive the runtime
+    # aliases afresh from the user-supplied source keys below.
+    for service in ("MYSQL", "REDIS", "POSTGRES"):
+        if integration_modes(project).get(service.lower()) != "external":
+            continue
+        for suffix in INTEGRATION_FIELDS[service]:
+            key = f"YUNZHOU_{service}_{suffix}"
+            if key in managed_values and key not in user_values:
+                merged_values.pop(key, None)
     values = environment_with_integration_policy(project, "\n".join(
-        f"{key}={value}" for key, value in {**managed_values, **user_values}.items()
+        f"{key}={value}" for key, value in merged_values.items()
     ))
     for service in ("MYSQL", "REDIS"):
         if integration_modes(project).get(service.lower(), "managed") != "external":
