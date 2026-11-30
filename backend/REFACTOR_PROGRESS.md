@@ -5,7 +5,7 @@
 ## 当前状态
 
 - 线上地址：`http://36.250.234.182:7080`
-- 当前已上线提交：`534a726 refactor: isolate branding settings routes`。
+- 当前已上线提交：`f9d7896 refactor: isolate managed data exposure routes`。
 - 后端回归：`115 passed, 3 subtests passed`。
 - 现有业务项目和数据未清除；后续测试采用重新发布，不删除项目。
 
@@ -16,6 +16,7 @@
 - 项目源码与集成分析：`project_data/integration_analysis.py`。
 - 项目数据库查询、数据变更和结构迁移：`project_data/database_operations.py`。
 - 项目删除预览和资源清理：`project_data/deletion.py`。
+- 托管 MySQL/Redis 外部访问、端口池、白名单和 TCP 网关转发：`project_data/data_exposures.py`。
 - 发布删除预览和资源清理：`deployment/deletion.py`。
 - 容器日志、文件浏览、上传下载和终端：`deployment/container_access.py`。
 - 镜像仓库、权限和版本保护：`deployment/registry.py`。
@@ -45,10 +46,9 @@
 
 ## 后续收尾顺序
 
-1. 数据资源暴露、端口映射与运行态检查拆分。
-2. 域名、证书与网关策略拆分。
-3. 发布停止、启动、重试、回滚和恢复分析拆分。
-4. 最终清理 `main.py` 未使用导入和重复兼容代码；保持它只负责应用装配与少量路由包装。
+1. 域名、证书与网关策略拆分。
+2. 发布停止、启动、重试、回滚和恢复分析拆分。
+3. 最终清理 `main.py` 未使用导入和旧兼容实现；保持它只负责应用装配与少量路由包装。
 
 ## 每批验收规则
 
