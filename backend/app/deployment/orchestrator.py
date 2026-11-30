@@ -66,6 +66,7 @@ from .ports import choose_node_port as _choose_node_port
 from .release_runtime import stop_deployment
 from .runtime_ports import project_traffic_plan as _project_traffic_plan, traffic_service_roles as _traffic_service_roles
 from .source_staging import stage_source
+from .source_optimization import optimize_staged_sources
 from .login_info import normalize_login_info
 
 def choose_node_port(
