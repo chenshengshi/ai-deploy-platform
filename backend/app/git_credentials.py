@@ -1,0 +1,135 @@
+"""Per-user Git credential storage and connection verification."""
+
+from __future__ import annotations
+
+import os
+import shlex
+import subprocess
+import tempfile
+from pathlib import Path
+from urllib.parse import quote, urlsplit, urlunsplit
+
+from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from .audit import audit
+from .auth import require
+from .config import decrypt, encrypt
+from .database import get_db
+from .deployer import git_source_location
+from .models import GitCredential, Project, Role, SourceType, User
+from .proxy import get_proxy_config
+from .schemas import CredentialIn, CredentialOut, GitConnectionTest
+
+
+router = APIRouter()
+
+
+def credential_for_user(db: Session, user: User, credential_id: str | None) -> GitCredential | None:
+    if not credential_id:
+        return None
+    item = db.get(GitCredential, credential_id)
+    if not item or (user.role != Role.admin and item.owner_id != user.id):
+        raise HTTPException(404, "Git 凭据不存在或不属于当前用户")
+    return item
+
+
+def validate_project_credentials(db: Session, user: User, project: Project) -> None:
+    if project.source_type != SourceType.git:
+        return
+    credential_for_user(db, user, project.git_credential_id)
+    for repository in project.git_repositories:
+        credential_for_user(db, user, repository.get("credential_id"))
+
+
+@router.get("/api/credentials", response_model=list[CredentialOut])
+def list_credentials(db: Session = Depends(get_db), user: User = Depends(require(Role.admin, Role.deployer))):
+    query = select(GitCredential)
+    if user.role != Role.admin:
+        query = query.where(GitCredential.owner_id == user.id)
+    items = db.scalars(query.order_by(GitCredential.created_at)).all()
+    owner_ids = {item.owner_id for item in items if item.owner_id}
+    owners = {item.id: item.username for item in db.scalars(select(User).where(User.id.in_(owner_ids))).all()} if owner_ids else {}
+    return [{
+        "id": item.id, "name": item.name, "owner_id": item.owner_id,
+        "owner_username": owners.get(item.owner_id) if item.owner_id else "历史未归属",
+        "auth_type": item.auth_type, "username": item.username, "created_at": item.created_at,
+    } for item in items]
+
+
+@router.post("/api/credentials", response_model=CredentialOut)
+def create_credential(body: CredentialIn, db: Session = Depends(get_db), user: User = Depends(require(Role.admin, Role.deployer))):
+    if db.scalar(select(GitCredential.id).where(GitCredential.owner_id == user.id, GitCredential.name == body.name)):
+        raise HTTPException(409, "你已创建同名 Git 凭据")
+    item = GitCredential(name=body.name, owner_id=user.id, auth_type=body.auth_type, username=body.username, secret_encrypted=encrypt(body.secret))
+    db.add(item)
+    db.flush()
+    audit(db, user, "create_credential", "credential", item.id, item.name)
+    db.commit()
+    db.refresh(item)
+    return item
+
+
+@router.delete("/api/credentials/{item_id}")
+def delete_credential(item_id: str, db: Session = Depends(get_db), user: User = Depends(require(Role.admin, Role.deployer))):
+    item = credential_for_user(db, user, item_id)
+    referenced = db.scalar(select(func.count()).select_from(Project).where(Project.git_credential_id == item.id)) or 0
+    referenced += sum(
+        1 for project in db.scalars(select(Project).where(Project.git_repositories_json.contains(item.id))).all()
+        if any(repository.get("credential_id") == item.id for repository in project.git_repositories)
+    )
+    if referenced:
+        raise HTTPException(409, f"该凭据仍被 {referenced} 个项目使用，请先更换项目凭据")
+    db.delete(item)
+    audit(db, user, "delete_credential", "credential", item.id, item.name)
+    db.commit()
+    return {"ok": True}
+
+
+@router.post("/api/credentials/test-git")
+def test_git_connection(body: GitConnectionTest, db: Session = Depends(get_db), user: User = Depends(require(Role.admin, Role.deployer))):
+    raw_url = body.git_url.strip()
+    url, url_branch, source_path = git_source_location(raw_url, body.git_branch)
+    if not url:
+        raise HTTPException(400, "请填写 Git 仓库地址")
+    credential = credential_for_user(db, user, body.credential_id)
+    env = dict(os.environ)
+    key_path = None
+    secret = ""
+    if credential:
+        secret = decrypt(credential.secret_encrypted) or ""
+        if credential.auth_type in ("token", "password") and url.startswith(("http://", "https://")):
+            parts = urlsplit(url)
+            username = quote(credential.username or "oauth2", safe="")
+            url = urlunsplit((parts.scheme, f"{username}:{quote(secret, safe='')}@{parts.netloc}", parts.path, parts.query, parts.fragment))
+        elif credential.auth_type == "ssh_key":
+            handle = tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", delete=False, prefix="yunzhou-git-key-")
+            handle.write(secret)
+            handle.close()
+            Path(handle.name).chmod(0o600)
+            key_path = handle.name
+            env["GIT_SSH_COMMAND"] = f"ssh -i {shlex.quote(key_path)} -o StrictHostKeyChecking=no"
+    proxy = get_proxy_config(db)
+    route = "服务器直连"
+    if proxy and proxy.enabled and (proxy.http_proxy or proxy.https_proxy):
+        env["HTTP_PROXY"] = proxy.http_proxy or proxy.https_proxy
+        env["HTTPS_PROXY"] = proxy.https_proxy or proxy.http_proxy
+        env["NO_PROXY"] = proxy.no_proxy or ""
+        route = "系统应用代理"
+    try:
+        branch = url_branch
+        command = ["git", "ls-remote", "--heads", url] + ([branch] if branch else [])
+        result = subprocess.run(command, capture_output=True, text=True, timeout=25, env=env)
+        if result.returncode:
+            raise HTTPException(502, "Git 仓库连接失败，请检查地址、凭据和网络")
+        lines = [line for line in result.stdout.splitlines() if line.strip()]
+        if branch and not lines:
+            raise HTTPException(404, f"仓库可以连接，但没有找到分支 {branch}")
+        revision = lines[0].split()[0][:12] if lines else None
+        return {"ok": True, "message": "仓库连接和凭据验证通过", "branch": branch or "全部分支", "revision": revision, "network_route": route, "source_path": ("/" + source_path) if source_path else "/（仓库根目录）"}
+    except subprocess.TimeoutExpired:
+        raise HTTPException(504, "Git 仓库连接超时，请检查网络或代理配置")
+    finally:
+        if key_path:
+            Path(key_path).unlink(missing_ok=True)

@@ -8,10 +8,8 @@ import re
 import socket
 import shlex
 import shutil
-import subprocess
 import struct
 import tarfile
-import tempfile
 import threading
 import time
 import uuid
@@ -20,7 +18,7 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path, PurePosixPath
 from zoneinfo import ZoneInfo
-from urllib.parse import quote, urlsplit, urlunsplit
+from urllib.parse import urlsplit
 
 import httpx
 from cryptography import x509
@@ -51,6 +49,11 @@ from .chat.routes import router as chat_routes_router
 from .chat.service import chat_service
 from .config import decrypt, encrypt, settings
 from .database import Base, SessionLocal, engine, get_db
+from .git_credentials import (
+    credential_for_user as _credential_for_user,
+    router as git_credentials_router,
+    validate_project_credentials as _validate_project_credentials,
+)
 from .project_data.sql_safety import data_change_confirmation_token, extract_direct_sql, high_risk_matches, is_high_risk_sql, sql_kind
 from .deployment.logs import deployment_log_path, read_deployment_log
 from .deployment.log_rendering import compact_docker_pull_log
@@ -102,9 +105,6 @@ from .schemas import (
     BrandingSettingsOut,
     ChatIn,
     ChatOut,
-    CredentialIn,
-    CredentialOut,
-    GitConnectionTest,
     DeployIn,
     DeploymentOut,
     DeploymentSettingsIn,
@@ -151,6 +151,7 @@ app.include_router(chat_routes_router)
 app.include_router(ai_settings_router)
 app.include_router(audit_routes_router)
 app.include_router(node_management_router)
+app.include_router(git_credentials_router)
 
 
 @app.post("/api/chat", response_model=ChatOut)
@@ -637,116 +638,6 @@ def unlock_user(item_id: str, db: Session = Depends(get_db), user: User = Depend
     db.commit()
     db.refresh(item)
     return item
-
-
-@app.get("/api/credentials", response_model=list[CredentialOut])
-def list_credentials(db: Session = Depends(get_db), user: User = Depends(require(Role.admin, Role.deployer))):
-    query = select(GitCredential)
-    if user.role != Role.admin:
-        query = query.where(GitCredential.owner_id == user.id)
-    items = db.scalars(query.order_by(GitCredential.created_at)).all()
-    owner_ids = {item.owner_id for item in items if item.owner_id}
-    owners = {item.id: item.username for item in db.scalars(select(User).where(User.id.in_(owner_ids))).all()} if owner_ids else {}
-    return [{
-        "id": item.id, "name": item.name, "owner_id": item.owner_id,
-        "owner_username": owners.get(item.owner_id) if item.owner_id else "历史未归属",
-        "auth_type": item.auth_type, "username": item.username, "created_at": item.created_at,
-    } for item in items]
-
-
-@app.post("/api/credentials", response_model=CredentialOut)
-def create_credential(body: CredentialIn, db: Session = Depends(get_db), user: User = Depends(require(Role.admin, Role.deployer))):
-    if db.scalar(select(GitCredential.id).where(GitCredential.owner_id == user.id, GitCredential.name == body.name)):
-        raise HTTPException(409, "你已创建同名 Git 凭据")
-    item = GitCredential(name=body.name, owner_id=user.id, auth_type=body.auth_type, username=body.username, secret_encrypted=encrypt(body.secret))
-    db.add(item)
-    db.flush()
-    audit(db, user, "create_credential", "credential", item.id, item.name)
-    db.commit()
-    db.refresh(item)
-    return item
-
-
-def _credential_for_user(db: Session, user: User, credential_id: str | None) -> GitCredential | None:
-    if not credential_id:
-        return None
-    item = db.get(GitCredential, credential_id)
-    if not item or (user.role != Role.admin and item.owner_id != user.id):
-        raise HTTPException(404, "Git 凭据不存在或不属于当前用户")
-    return item
-
-
-def _validate_project_credentials(db: Session, user: User, project: Project) -> None:
-    if project.source_type != SourceType.git:
-        return
-    _credential_for_user(db, user, project.git_credential_id)
-    for repository in project.git_repositories:
-        _credential_for_user(db, user, repository.get("credential_id"))
-
-
-@app.delete("/api/credentials/{item_id}")
-def delete_credential(item_id: str, db: Session = Depends(get_db), user: User = Depends(require(Role.admin, Role.deployer))):
-    item = _credential_for_user(db, user, item_id)
-    referenced = db.scalar(select(func.count()).select_from(Project).where(Project.git_credential_id == item.id)) or 0
-    referenced += sum(
-        1 for project in db.scalars(select(Project).where(Project.git_repositories_json.contains(item.id))).all()
-        if any(repository.get("credential_id") == item.id for repository in project.git_repositories)
-    )
-    if referenced:
-        raise HTTPException(409, f"该凭据仍被 {referenced} 个项目使用，请先更换项目凭据")
-    db.delete(item)
-    audit(db, user, "delete_credential", "credential", item.id, item.name)
-    db.commit()
-    return {"ok": True}
-
-
-@app.post("/api/credentials/test-git")
-def test_git_connection(body: GitConnectionTest, db: Session = Depends(get_db), user: User = Depends(require(Role.admin, Role.deployer))):
-    raw_url = body.git_url.strip()
-    url, url_branch, source_path = git_source_location(raw_url, body.git_branch)
-    if not url:
-        raise HTTPException(400, "请填写 Git 仓库地址")
-    credential = _credential_for_user(db, user, body.credential_id)
-    env = dict(__import__("os").environ)
-    key_path = None
-    secret = ""
-    if credential:
-        secret = decrypt(credential.secret_encrypted) or ""
-        if credential.auth_type in ("token", "password") and url.startswith(("http://", "https://")):
-            parts = urlsplit(url)
-            username = quote(credential.username or "oauth2", safe="")
-            url = urlunsplit((parts.scheme, f"{username}:{quote(secret, safe='')}@{parts.netloc}", parts.path, parts.query, parts.fragment))
-        elif credential.auth_type == "ssh_key":
-            handle = tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", delete=False, prefix="yunzhou-git-key-")
-            handle.write(secret)
-            handle.close()
-            Path(handle.name).chmod(0o600)
-            key_path = handle.name
-            env["GIT_SSH_COMMAND"] = f"ssh -i {shlex.quote(key_path)} -o StrictHostKeyChecking=no"
-    proxy = get_proxy_config(db)
-    route = "服务器直连"
-    if proxy and proxy.enabled:
-        if proxy.http_proxy or proxy.https_proxy:
-            env["HTTP_PROXY"] = proxy.http_proxy or proxy.https_proxy
-            env["HTTPS_PROXY"] = proxy.https_proxy or proxy.http_proxy
-            env["NO_PROXY"] = proxy.no_proxy or ""
-            route = "系统应用代理"
-    try:
-        branch = url_branch
-        command = ["git", "ls-remote", "--heads", url] + ([branch] if branch else [])
-        result = subprocess.run(command, capture_output=True, text=True, timeout=25, env=env)
-        if result.returncode:
-            raise HTTPException(502, "Git 仓库连接失败，请检查地址、凭据和网络")
-        lines = [line for line in result.stdout.splitlines() if line.strip()]
-        if branch and not lines:
-            raise HTTPException(404, f"仓库可以连接，但没有找到分支 {branch}")
-        revision = lines[0].split()[0][:12] if lines else None
-        return {"ok": True, "message": "仓库连接和凭据验证通过", "branch": branch or "全部分支", "revision": revision, "network_route": route, "source_path": ("/" + source_path) if source_path else "/（仓库根目录）"}
-    except subprocess.TimeoutExpired:
-        raise HTTPException(504, "Git 仓库连接超时，请检查网络或代理配置")
-    finally:
-        if key_path:
-            Path(key_path).unlink(missing_ok=True)
 
 
 @app.get("/api/projects", response_model=list[ProjectOut])
