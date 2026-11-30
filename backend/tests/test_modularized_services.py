@@ -39,6 +39,8 @@ from app.deployment.release_runtime import (
     stop_deployment as modular_stop_deployment,
 )
 from app.deployment.source_repair import apply_safe_build_repairs as modular_apply_safe_build_repairs
+from app.deployment.source_optimization import optimize_staged_sources
+from app.deployment import orchestrator
 from app.deployment.integration_reconcile import reconcile_managed_integrations as modular_reconcile_managed_integrations
 from app.deployment.launch_config import _redact
 from app.deployment.architecture import (
@@ -58,6 +60,10 @@ from app.project_data.integration_analysis import _source_workspace_metadata
 
 
 class DeploymentSourceContractTests(unittest.TestCase):
+    def test_orchestrator_has_its_staged_source_optimizer(self):
+        """The release pipeline must import every function it invokes."""
+        self.assertIs(orchestrator.optimize_staged_sources, optimize_staged_sources)
+
     def test_source_analysis_workspace_metadata_is_available_to_worker_entrypoint(self):
         from app import main
 
