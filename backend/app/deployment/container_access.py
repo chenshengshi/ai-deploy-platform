@@ -4,28 +4,94 @@ from __future__ import annotations
 
 import re
 import shlex
+import asyncio
 import shutil
 import tempfile
 import threading
 import uuid
 from pathlib import Path, PurePosixPath
 
-from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse
 from sqlalchemy import desc, select
 from sqlalchemy.orm import Session
 
 from ..audit import audit
-from ..auth import current_user, require
-from ..database import get_db
+from ..auth import SESSION_COOKIE_NAME, current_user, require, user_from_token
+from ..database import SessionLocal, get_db
 from ..deployer import deployment_compose_project_name
-from ..models import DeployStatus, Deployment, DeploymentSettings, Node, Project, ProjectReplica, Role, User
+from ..models import DeployStatus, Deployment, DeploymentSettings, Node, Project, ProjectAccess, ProjectReplica, Role, User
+from jose import JWTError
 from ..ssh import SSHNode
 
 router = APIRouter()
 _container_browser_clients: dict[str, SSHNode] = {}
 _container_browser_locks: dict[str, threading.Lock] = {}
 _container_browser_guard = threading.Lock()
+
+
+def _user_can_access_deployment(db: Session, user: User, deployment_id: str) -> bool:
+    if user.role == Role.admin:
+        return True
+    return bool(db.scalar(select(Deployment.id).join(Project, Project.id == Deployment.project_id).where(
+        Deployment.id == deployment_id,
+        (Project.owner_id == user.id) | Project.id.in_(select(ProjectAccess.project_id).where(ProjectAccess.user_id == user.id)),
+    )))
+
+
+@router.websocket("/api/deployments/{item_id}/containers/{container_name}/terminal/ws")
+async def container_terminal_websocket(websocket: WebSocket, item_id: str, container_name: str):
+    """Keep one SSH/docker-exec shell alive for responsive terminal input."""
+    protocols = [value.strip() for value in (websocket.headers.get("sec-websocket-protocol") or "").split(",")]
+    token_value = next((value.removeprefix("bearer.") for value in protocols if value.startswith("bearer.")), "")
+    db, user, channel = SessionLocal(), None, None
+    try:
+        try:
+            user = user_from_token(token_value or websocket.cookies.get(SESSION_COOKIE_NAME, ""), db)
+        except (HTTPException, JWTError, TypeError):
+            user = None
+        if not user or not user.active or user.role not in {Role.admin, Role.deployer}:
+            await websocket.close(code=4401)
+            return
+        if not _user_can_access_deployment(db, user, item_id):
+            await websocket.close(code=4404)
+            return
+        item, node = _container_access(item_id, container_name, db)
+        cwd = _container_path(websocket.query_params.get("cwd") or "/")
+        await websocket.accept(subprotocol="yunzhou-terminal")
+        with SSHNode(node) as ssh:
+            transport = ssh.client.get_transport()
+            if not transport:
+                raise RuntimeError("SSH 会话不可用")
+            channel = transport.open_session(timeout=15)
+            channel.get_pty(term="xterm-256color", width=160, height=40)
+            channel.exec_command(f"docker exec -it {shlex.quote(container_name)} sh -lc " + shlex.quote(f"cd {shlex.quote(cwd)} 2>/dev/null || cd /; exec sh -i"))
+            await websocket.send_text("\r\n[终端已连接]\r\n")
+            while not channel.exit_status_ready():
+                while channel.recv_ready():
+                    await websocket.send_text(channel.recv(8192).decode(errors="replace"))
+                try:
+                    message = await asyncio.wait_for(websocket.receive_text(), timeout=0.03)
+                    if len(message) > 16_384 or "\x00" in message:
+                        await websocket.send_text("\r\n[输入被拒绝]\r\n")
+                    else:
+                        channel.send(message)
+                except asyncio.TimeoutError:
+                    pass
+                await asyncio.sleep(0.01)
+        audit(db, user, "container_terminal_session", "deployment", item.id, f"container={container_name}")
+        db.commit()
+    except WebSocketDisconnect:
+        pass
+    except Exception as exc:
+        try:
+            await websocket.send_text(f"\r\n[终端连接失败] {exc}\r\n")
+        except Exception:
+            pass
+    finally:
+        if channel is not None:
+            channel.close()
+        db.close()
 
 @router.get("/api/deployments/{item_id}/containers/{container_name}/logs")
 def container_logs(item_id: str, container_name: str, since: str | None = None, db: Session = Depends(get_db), _: User = Depends(current_user)):
