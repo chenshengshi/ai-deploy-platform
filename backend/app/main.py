@@ -1,80 +1,33 @@
-import base64
-import asyncio
-import hashlib
-import ipaddress
-import json
 import re
-import shlex
 from contextlib import asynccontextmanager
-from datetime import datetime, timedelta, timezone
-from urllib.parse import urlsplit
 
-from cryptography import x509
-from cryptography.x509.oid import NameOID
-from fastapi import BackgroundTasks, Depends, FastAPI, File, Form, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse, Response
-from sqlalchemy import desc, func, select, text
+from fastapi.responses import JSONResponse
+from sqlalchemy import select
 from sqlalchemy.orm import Session
-from jose import JWTError
 
-from .audit import audit
 from .audit_routes import router as audit_routes_router
-from .auth import SESSION_COOKIE_NAME, current_user, require, user_from_token
+from .auth import SESSION_COOKIE_NAME, require, user_from_token
 from .auth_routes import router as auth_router
 from .user_management import router as user_management_router
 from .backup import router as backup_router
 from .bootstrap.startup import startup
-from .certificates import _certificate_view, _domain_matches_pattern, _matching_certificates, _save_shared_certificate, _validated_certificate_material
 from .certificate_routes import router as certificate_routes_router
-from .chat.deployment_followup import deployment_ai_followup_service
 from .chat.deployment_followup_routes import router as deployment_followup_routes_router
 from .chat.routes import router as chat_routes_router
 from .chat.service import chat_service
-from .config import decrypt, encrypt, settings
+from .config import settings
 from .database import SessionLocal, get_db
-from .git_credentials import (
-    credential_for_user as _credential_for_user,
-    router as git_credentials_router,
-    validate_project_credentials as _validate_project_credentials,
-)
-from .project_data.sql_safety import data_change_confirmation_token, sql_kind
-from .deployment.logs import deployment_log_path
-from .deployment.log_rendering import compact_docker_pull_log
-from .deployment.lifecycle import is_verified_release
-from .deployer import configure_platform_gateway, deployment_compose_project_name, platform_gateway_node, start_deployment, stop_deployment, stop_project_data_services, verify_access
-from .deployment.gateway import reconcile_runtime_frontend_routes
-from .deployment.gateway_services import (
-    ensure_domain_ports_available as _ensure_domain_ports_available,
-    existing_project_gateway_targets as _existing_project_gateway_targets,
-    project_gateway_targets as _project_gateway_targets,
-    runtime_service_gateway_routes as _runtime_service_gateway_routes,
-)
-from .deployment.gateway_routes import (
-    get_project_gateway_preview,
-    normalize_visit_path as _normalize_visit_path,
-    router as gateway_routes_router,
-)
-from .deployment.naming import project_directory
-from .node_management import (
-    require_reachable_node,
-    router as node_management_router,
-)
-from .models import AuditLog, CertificateStore, DeployStatus, Deployment, DeploymentPortReservation, DeploymentSettings, Node, Project, ProjectAccess, ProjectDomainConfig, ProjectReplica, Role, SourceType, User
-from .runtime_cache import invalidate_runtime_cache
-from .deployment.runtime_snapshot import runtime_snapshot
-from .deployment.settings import get_deployment_settings
-from .deployment.view_service import deployment_view, make_deployment_plan
+from .git_credentials import router as git_credentials_router
+from .deployment.gateway_routes import router as gateway_routes_router
+from .node_management import require_reachable_node, router as node_management_router
+from .models import Deployment, Project, ProjectAccess, Role, User
 from .deployment.plan_route import router as deployment_plan_router
 from .deployment.retry_route import router as deployment_retry_router
 from .deployment.external_preflight import validate_external_integrations_for_deploy
 from .deployment.recovery_route import router as deployment_recovery_router
-from .deployment.runtime_stop import stop_deployment_action, stop_project_runtime_action
-from .deployment.runtime_start import start_stopped_deployment_action
-from .deployment.runtime_rollback import rollback_deployment_action
-from .deployment.scaling import scale_project_service_all, scale_single_service
-from .deployment.launch_config import deployment_launch_config_service
-from .deployment.container_access import _container_access, router as container_access_router
+from .deployment.container_access import router as container_access_router
 from .deployment.registry import router as registry_router
 from .deployment.deletion import router as deployment_deletion_router
 from .deployment.release_routes import plan_log, router as release_routes_router
@@ -83,17 +36,16 @@ from .deployment.inspection_routes import (
     router as inspection_routes_router,
 )
 from .deployment.runtime_view_routes import router as runtime_view_routes_router
-from .deployment.lifecycle_routes import rollback_deployment, router as lifecycle_routes_router, stop
-from .project_data.integration_analysis import analyze_project_integrations_service, remember_analysis_outcome, _source_workspace_metadata
-from .project_data.analysis_worker import run_project_integration_analysis
+from .deployment.lifecycle_routes import (
+    rollback_deployment,
+    router as lifecycle_routes_router,
+    start_stopped_deployment,
+    stop,
+)
 from .project_data.analysis_routes import router as analysis_routes_router
 from .project_data.integration_verification import router as integration_test_router
-from .project_data.database_operations import (
-    _execute_project_data_change,
-    _query_project_database,
-)
 from .project_data.deletion import router as project_deletion_router
-from .project_data.managed_credentials import managed_credentials_service, router as managed_credentials_router
+from .project_data.managed_credentials import router as managed_credentials_router
 from .project_data.data_exposures import router as data_exposures_router
 from .project_data.resource_routes import router as resource_routes_router
 from .project_data.update_routes import router as project_update_routes_router
@@ -104,18 +56,10 @@ from .system_settings.network import router as network_settings_router
 from .system_settings.deployment import router as deployment_settings_router
 from .system_settings.security import router as security_settings_router
 from .system_settings.branding import router as branding_settings_router
-from .runtime_topology import _route_groups_for_services, _runtime_entry_is_data, _runtime_entry_is_running, _service_role
 from .schemas import (
     ChatIn,
     ChatOut,
-    DeployIn,
-    DeploymentOut,
-    ProjectUpdate,
-    ScaleProjectIn,
-    SqlConsoleIn,
-    ProjectOut,
 )
-from .ssh import SSHNode
 
 
 @asynccontextmanager
@@ -242,473 +186,5 @@ async def enforce_project_ownership(request: Request, call_next):
 @app.get("/api/health")
 def health():
     return {"status": "ok", "name": settings.app_name}
-
-
-def _project_data_exposures(item: Project) -> dict[str, dict]:
-    try:
-        value = json.loads(item.data_exposure_json or "{}")
-        return value if isinstance(value, dict) else {}
-    except (TypeError, ValueError):
-        return {}
-
-
-def _active_compose_deployment(db: Session, project_id: str) -> Deployment | None:
-    return db.scalar(select(Deployment).where(
-        Deployment.project_id == project_id,
-        Deployment.status == DeployStatus.success,
-        Deployment.release.is_not(None),
-    ).order_by(desc(Deployment.finished_at), desc(Deployment.created_at)))
-
-
-def _exposure_result(item: Project, deployment: Deployment | None, db: Session) -> list[dict]:
-    configs = _project_data_exposures(item)
-    node = db.get(Node, deployment.node_id) if deployment else None
-    gateway = platform_gateway_node(db)
-    result = []
-    for service in ("mysql", "redis"):
-        config = configs.get(service) if isinstance(configs.get(service), dict) else {}
-        enabled = bool(config.get("enabled"))
-        mode = str(config.get("mode") or "direct")
-        port = int(config.get("host_port") or 0)
-        target_port = int(config.get("target_port") or port or 0)
-        endpoint_node = gateway if mode == "gateway" and gateway else node
-        public_host = (endpoint_node.public_address or endpoint_node.host) if endpoint_node else ""
-        result.append({
-            "service": service,
-            "enabled": enabled,
-            "bind_address": "0.0.0.0",
-            "host_port": port or None,
-            "public_host": public_host,
-            "connection_address": f"{public_host}:{port}" if enabled and public_host and port else "",
-            "mode": mode,
-            "target_host": node.host if node else "",
-            "target_port": target_port or None,
-            "container_port": 3306 if service == "mysql" else 6379,
-            "allow_cidrs": config.get("allow_cidrs") or ["0.0.0.0/0"],
-            "node_name": node.name if node else "",
-            "gateway_name": gateway.name if gateway else "",
-            "updated_at": config.get("updated_at"),
-        })
-    return result
-
-
-def _next_external_data_port(db: Session, node: Node, requested: int | None = None) -> int:
-    policy = get_deployment_settings(db)
-    start, end = policy.external_port_start, policy.external_port_end
-    reserved = {policy.default_domain_http_port, policy.default_domain_https_port, 22, 80, 443, 7080, 5000}
-    for project in db.scalars(select(Project)).all():
-        for config in _project_data_exposures(project).values():
-            if isinstance(config, dict) and config.get("enabled") and config.get("host_port"):
-                reserved.add(int(config["host_port"]))
-    candidates = [requested] if requested else range(start, end + 1)
-    for value in candidates:
-        port = int(value or 0)
-        if port < 1024 or port > 65535:
-            continue
-        if not requested and port in reserved:
-            continue
-        free = True
-        with SSHNode(node) as ssh:
-            code, _ = ssh.run(
-                "(ss -ltnH 2>/dev/null | awk '{print $4}' | "
-                f"grep -Eq ':{port}$') || (docker ps --format '{{{{.Ports}}}}' | grep -Eq '(^|[^0-9]){port}->')"
-            )
-        if code == 0:
-            free = False
-        if free:
-            return port
-    if requested:
-        raise HTTPException(409, f"端口 {requested} 已被占用，请换一个端口")
-    raise HTTPException(409, "外部访问端口池已用完，请在系统设置中扩大端口范围")
-
-
-def _next_internal_data_port(db: Session, node: Node, requested: int | None = None) -> int:
-    policy = get_deployment_settings(db)
-    start, end = policy.internal_port_start, policy.internal_port_end
-    reserved = set(db.scalars(select(Deployment.host_port).where(
-        Deployment.node_id == node.id,
-        Deployment.host_port.is_not(None),
-        Deployment.status.in_([DeployStatus.queued, DeployStatus.running, DeployStatus.success]),
-    )).all())
-    for project in db.scalars(select(Project)).all():
-        for config in _project_data_exposures(project).values():
-            if isinstance(config, dict) and config.get("enabled"):
-                value = config.get("target_port")
-                if value:
-                    reserved.add(int(value))
-    candidates = [requested] if requested else range(start, end + 1)
-    for value in candidates:
-        port = int(value or 0)
-        if port < 1024 or port > 65535 or (not requested and port in reserved):
-            continue
-        with SSHNode(node) as ssh:
-            code, _ = ssh.run(
-                "(ss -ltnH 2>/dev/null | awk '{print $4}' | "
-                f"grep -Eq ':{port}$') || (docker ps --format '{{{{.Ports}}}}' | grep -Eq '(^|[^0-9]){port}->')"
-            )
-        if code != 0:
-            return port
-    if requested:
-        raise HTTPException(409, f"内网实例端口 {requested} 已被占用")
-    raise HTTPException(409, "内网实例端口池已用完，请在系统设置中扩大端口范围")
-
-
-def _apply_data_exposure(
-    item: Project,
-    deployment: Deployment,
-    node: Node,
-    configs: dict[str, dict],
-    changed_service: str,
-    old_config: dict,
-    gateway: Node | None,
-) -> None:
-    release_dir = f"{node.work_dir.rstrip('/')}/{project_directory(item)}/{deployment.release}"
-    legacy_dir = f"{node.work_dir.rstrip('/')}/{item.name}/{deployment.release}"
-    compose_names = [".yunzhou.ai.compose.yml", ".yunzhou.compose.yml", "docker-compose.yml", "docker-compose.yaml", "compose.yml", "compose.yaml"]
-    enabled = {
-        name: cfg for name, cfg in configs.items()
-        if name in {"mysql", "redis"} and isinstance(cfg, dict) and cfg.get("enabled") and cfg.get("host_port")
-    }
-    lines = ["services:"]
-    target_ports = {"mysql": 3306, "redis": 6379}
-    for name, cfg in enabled.items():
-        mapped_port = int(cfg.get("target_port") or cfg["host_port"])
-        lines.extend([f"  {name}:", "    ports:", f"      - \"0.0.0.0:{mapped_port}:{target_ports[name]}\""])
-    content = "\n".join(lines) + "\n"
-    encoded = base64.b64encode(content.encode()).decode()
-    chain = "YZD" + hashlib.sha256(f"{item.id}:{changed_service}".encode()).hexdigest()[:10].upper()
-    old_port = int(old_config.get("target_port") or old_config.get("host_port") or 0)
-    cfg = configs.get(changed_service) or {}
-    new_port = int(cfg.get("target_port") or cfg.get("host_port") or 0)
-    public_port = int(cfg.get("host_port") or 0)
-    cidrs = cfg.get("allow_cidrs") or ["0.0.0.0/0"]
-    mode = str(cfg.get("mode") or "direct")
-    target_cidrs = cidrs
-    if mode == "gateway" and gateway and gateway.id != node.id:
-        target_cidrs = [f"{gateway.host}/32"]
-    with SSHNode(node) as ssh:
-        _, actual = ssh.run(
-            f"if [ -d {shlex.quote(release_dir)} ]; then printf %s {shlex.quote(release_dir)}; "
-            f"elif [ -d {shlex.quote(legacy_dir)} ]; then printf %s {shlex.quote(legacy_dir)}; fi"
-        )
-        actual = actual.strip()
-        if not actual:
-            raise HTTPException(409, "当前线上版本目录不存在，请先重新部署项目")
-        main_file = ""
-        for name in compose_names:
-            if ssh.run(f"test -f {shlex.quote(actual + '/' + name)}")[0] == 0:
-                main_file = name
-                break
-        if not main_file:
-            raise HTTPException(409, "当前项目不是 Compose 多服务部署，无法开放数据服务端口")
-        override_path = actual + "/.yunzhou.external-access.yml"
-        if enabled:
-            command = f"printf %s {shlex.quote(encoded)} | base64 -d > {shlex.quote(override_path)}"
-        else:
-            command = f"rm -f -- {shlex.quote(override_path)}"
-        code, output = ssh.run(command)
-        if code:
-            raise HTTPException(502, "写入外部访问配置失败：" + output[-500:])
-        # Rebuild only the selected data-service container. Application
-        # containers and persistent volumes remain untouched.
-        files = [main_file]
-        if ssh.run(f"test -f {shlex.quote(actual + '/.yunzhou.images.yml')}")[0] == 0:
-            files.append(".yunzhou.images.yml")
-        if enabled:
-            files.append(".yunzhou.external-access.yml")
-        args = " ".join(f"-f {shlex.quote(name)}" for name in files)
-        code, output = ssh.run(
-            f"cd {shlex.quote(actual)} && docker compose -p {shlex.quote('yz-' + item.slug)} {args} "
-            f"up -d --no-deps --force-recreate {shlex.quote(changed_service)}",
-            timeout=180,
-        )
-        if code:
-            raise HTTPException(502, "应用端口映射失败：" + output[-1200:])
-        # A dedicated DOCKER-USER chain keeps the allow-list effective even
-        # when Docker publishes the port before the host INPUT chain.
-        cleanup = (
-            f"iptables -D DOCKER-USER -p tcp --dport {old_port or new_port} -j {chain} 2>/dev/null || true; "
-            f"iptables -F {chain} 2>/dev/null || true; iptables -X {chain} 2>/dev/null || true"
-        )
-        ssh.run(cleanup)
-        if cfg.get("enabled"):
-            rules = "; ".join(f"iptables -A {chain} -s {shlex.quote(cidr)} -j RETURN" for cidr in target_cidrs)
-            firewall = (
-                f"iptables -N {chain} 2>/dev/null || true; iptables -F {chain}; {rules}; "
-                f"iptables -A {chain} -j DROP; iptables -I DOCKER-USER 1 -p tcp --dport {new_port} -j {chain}"
-            )
-            code, output = ssh.run(firewall)
-            if code:
-                raise HTTPException(502, "端口已映射，但访问范围设置失败：" + output[-800:])
-    # A private deployment node can optionally be reached through the public
-    # platform node. DNAT keeps database traffic at TCP level; HTTP Nginx is
-    # deliberately not involved.
-    if gateway and gateway.id != node.id:
-        nat_chain = "YZN" + hashlib.sha256(f"{item.id}:{changed_service}".encode()).hexdigest()[:10].upper()
-        filter_chain = "YZF" + hashlib.sha256(f"{item.id}:{changed_service}".encode()).hexdigest()[:10].upper()
-        old_gateway_port = int(old_config.get("host_port") or public_port or 0)
-        old_target_port = int(old_config.get("target_port") or old_config.get("host_port") or new_port or 0)
-        with SSHNode(gateway) as gateway_ssh:
-            cleanup_gateway = (
-                f"iptables -t nat -D PREROUTING -p tcp --dport {old_gateway_port} -j {nat_chain} 2>/dev/null || true; "
-                f"iptables -t nat -D POSTROUTING -p tcp -d {shlex.quote(node.host)} --dport {old_target_port} -j MASQUERADE 2>/dev/null || true; "
-                f"iptables -D FORWARD -p tcp -d {shlex.quote(node.host)} --dport {old_target_port} -j {filter_chain} 2>/dev/null || true; "
-                f"iptables -t nat -F {nat_chain} 2>/dev/null || true; iptables -t nat -X {nat_chain} 2>/dev/null || true; "
-                f"iptables -F {filter_chain} 2>/dev/null || true; iptables -X {filter_chain} 2>/dev/null || true"
-            )
-            gateway_ssh.run(cleanup_gateway)
-            if cfg.get("enabled") and mode == "gateway":
-                allow_rules = "; ".join(
-                    f"iptables -A {filter_chain} -s {shlex.quote(cidr)} -j ACCEPT" for cidr in cidrs
-                )
-                relay = (
-                    "sysctl -w net.ipv4.ip_forward=1 >/dev/null; "
-                    f"iptables -t nat -N {nat_chain} 2>/dev/null || true; iptables -t nat -F {nat_chain}; "
-                    f"iptables -t nat -A {nat_chain} -j DNAT --to-destination {shlex.quote(node.host)}:{new_port}; "
-                    f"iptables -t nat -I PREROUTING 1 -p tcp --dport {public_port} -j {nat_chain}; "
-                    f"iptables -t nat -I POSTROUTING 1 -p tcp -d {shlex.quote(node.host)} --dport {new_port} -j MASQUERADE; "
-                    f"iptables -N {filter_chain} 2>/dev/null || true; iptables -F {filter_chain}; {allow_rules}; "
-                    f"iptables -A {filter_chain} -j DROP; "
-                    f"iptables -I FORWARD 1 -p tcp -d {shlex.quote(node.host)} --dport {new_port} -j {filter_chain}"
-                )
-                code, output = gateway_ssh.run(relay)
-                if code:
-                    raise HTTPException(502, "平台 TCP 转发应用失败：" + output[-800:])
-
-
-def update_project_data_exposure(
-    item_id: str,
-    service: str,
-    body: dict,
-    db: Session = Depends(get_db),
-    user: User = Depends(require(Role.admin)),
-):
-    service = service.lower().strip()
-    if service not in {"mysql", "redis"}:
-        raise HTTPException(400, "只支持 MySQL 或 Redis")
-    item = db.get(Project, item_id)
-    if not item:
-        raise HTTPException(404, "项目不存在")
-    deployment = _active_compose_deployment(db, item.id)
-    if not deployment:
-        raise HTTPException(409, "项目当前没有可调整的线上 Compose 版本")
-    node = db.get(Node, deployment.node_id)
-    if not node:
-        raise HTTPException(409, "线上服务器不存在")
-    # Only platform-created services can be exposed. External databases must
-    # be managed at their original server instead of through this platform.
-    credentials = managed_credentials_service(item.id, db, user)["items"]
-    if service not in {row["service"] for row in credentials}:
-        raise HTTPException(409, f"{service.upper()} 不是平台为该项目创建的服务，不能在这里开放端口")
-    enabled = bool(body.get("enabled"))
-    mode = "gateway"
-    gateway = platform_gateway_node(db)
-    if not gateway:
-        raise HTTPException(409, "没有配置可用的公网平台节点，无法开启平台转发")
-    raw_cidrs = body.get("allow_cidrs") or ["0.0.0.0/0"]
-    if isinstance(raw_cidrs, str):
-        raw_cidrs = re.split(r"[,\s]+", raw_cidrs.strip())
-    cidrs = []
-    for raw in raw_cidrs:
-        if not str(raw).strip():
-            continue
-        try:
-            cidrs.append(str(ipaddress.ip_network(str(raw).strip(), strict=False)))
-        except ValueError:
-            raise HTTPException(400, f"允许访问地址格式错误：{raw}")
-    if enabled and not cidrs:
-        raise HTTPException(400, "请至少填写一个允许访问的 IP 或网段")
-    configs = _project_data_exposures(item)
-    old_config = dict(configs.get(service) or {})
-    old_mode = str(old_config.get("mode") or "direct")
-    host_port = None
-    target_port = None
-    if enabled:
-        # Existing platform routes keep their ports; legacy direct routes are
-        # migrated once into the two independent configured port pools.
-        if old_config.get("enabled") and old_mode == "gateway" and old_config.get("host_port") and old_config.get("target_port"):
-            host_port = int(old_config["host_port"])
-            target_port = int(old_config["target_port"])
-        else:
-            host_port = _next_external_data_port(db, gateway)
-            target_port = _next_internal_data_port(db, node)
-        configs[service] = {
-            "enabled": True, "host_port": host_port, "target_port": target_port,
-            "allow_cidrs": cidrs, "mode": mode,
-            "updated_at": datetime.now(timezone.utc).isoformat(), "node_id": node.id,
-        }
-    else:
-        configs[service] = {
-            "enabled": False, "host_port": old_config.get("host_port"),
-            "target_port": old_config.get("target_port"),
-            "allow_cidrs": old_config.get("allow_cidrs") or cidrs,
-            "mode": mode,
-            "updated_at": datetime.now(timezone.utc).isoformat(), "node_id": node.id,
-        }
-    _apply_data_exposure(item, deployment, node, configs, service, old_config, platform_gateway_node(db))
-    item.data_exposure_json = json.dumps(configs, ensure_ascii=False)
-    audit(db, user, "update_data_exposure", "project", item.id, f"service={service}; enabled={enabled}; public_port={host_port or ''}; target_port={target_port or ''}; cidrs={','.join(cidrs)}")
-    db.commit()
-    return {"ok": True, "items": _exposure_result(item, deployment, db)}
-
-
-
-
-def _certificate_covers_domain(certificate_pem: str, domain: str) -> bool:
-    cert = x509.load_pem_x509_certificate(certificate_pem.encode())
-    try:
-        names = list(cert.extensions.get_extension_for_class(x509.SubjectAlternativeName).value.get_values_for_type(x509.DNSName))
-    except x509.ExtensionNotFound:
-        names = [value.value for value in cert.subject.get_attributes_for_oid(NameOID.COMMON_NAME)]
-    domain = domain.lower()
-    return any(domain == name.lower() or (name.startswith("*.") and domain.endswith(name[1:].lower()) and domain.count(".") == name.count(".")) for name in names)
-
-
-async def save_project_domain_config(
-    item_id: str,
-    domain: str = Form(default=""),
-    http_port: int = Form(default=80),
-    https_enabled: bool = Form(default=False),
-    https_port: int = Form(default=443),
-    redirect_https: bool = Form(default=True),
-    gateway_mode: str = Form(default="auto"),
-    custom_routes_json: str = Form(default="[]"),
-    proxy_read_timeout: int = Form(default=300),
-    client_max_body_mb: int = Form(default=50),
-    visit_path: str = Form(default=""),
-    certificate_id: str = Form(default=""),
-    certificate: UploadFile | None = File(default=None),
-    private_key: UploadFile | None = File(default=None),
-    db: Session = Depends(get_db),
-    user: User = Depends(require(Role.admin, Role.deployer)),
-):
-    item = db.get(Project, item_id)
-    if not item:
-        raise HTTPException(404, "项目不存在")
-    domain = domain.strip().lower().removeprefix("https://").removeprefix("http://").split("/")[0].split(":")[0]
-    if domain and not re.fullmatch(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}", domain):
-        raise HTTPException(400, "域名格式不正确")
-    if not 1 <= http_port <= 65535 or not 1 <= https_port <= 65535:
-        raise HTTPException(400, "端口必须在 1 到 65535 之间")
-    if https_enabled and http_port == https_port:
-        raise HTTPException(400, "HTTP 与 HTTPS 不能使用同一个端口")
-    if gateway_mode not in {"auto", "custom"}:
-        raise HTTPException(400, "网关模式不正确")
-    if not 1 <= proxy_read_timeout <= 3600 or not 1 <= client_max_body_mb <= 2048:
-        raise HTTPException(400, "网关超时或上传大小超出允许范围")
-    visit_path = _normalize_visit_path(visit_path)
-    try:
-        custom_routes = json.loads(custom_routes_json or "[]")
-    except Exception:
-        raise HTTPException(400, "自定义路由格式不正确")
-    if not isinstance(custom_routes, list) or len(custom_routes) > 20:
-        raise HTTPException(400, "自定义路由最多支持 20 条")
-    normalized_routes = []
-    for route in custom_routes:
-        path = str((route or {}).get("path") or "").strip()
-        service = str((route or {}).get("service") or "").strip()
-        if not re.fullmatch(r"/[A-Za-z0-9._~!$&'()*+,;=:@%/-]*", path) or not re.fullmatch(r"[A-Za-z0-9_.-]{1,120}", service):
-            raise HTTPException(400, f"自定义路由不正确：{path or '空路径'}")
-        normalized_routes.append({"path": path, "service": service, "strip_prefix": bool((route or {}).get("strip_prefix", False))})
-    # Serialize the check and write so two concurrent saves cannot both pass.
-    db.execute(text("SELECT pg_advisory_xact_lock(hashtext('domain-config-listeners'))"))
-    _ensure_domain_ports_available(db, item_id, domain, http_port, https_enabled, https_port)
-    config = db.get(ProjectDomainConfig, item_id) or ProjectDomainConfig(project_id=item_id)
-    cert_text = decrypt(config.certificate_encrypted)
-    key_text = decrypt(config.private_key_encrypted)
-    selected_certificate = db.get(CertificateStore, certificate_id) if certificate_id else (db.get(CertificateStore, config.certificate_id) if config.certificate_id else None)
-    if selected_certificate:
-        cert_text = decrypt(selected_certificate.certificate_encrypted)
-        key_text = decrypt(selected_certificate.private_key_encrypted)
-        config.certificate_name = selected_certificate.name
-    if certificate and certificate.filename:
-        raw = await certificate.read()
-        if len(raw) > 2_000_000:
-            raise HTTPException(400, "证书文件不能超过 2 MB")
-        cert_text = raw.decode("utf-8", errors="strict")
-        config.certificate_name = certificate.filename
-    if private_key and private_key.filename:
-        raw = await private_key.read()
-        if len(raw) > 2_000_000:
-            raise HTTPException(400, "私钥文件不能超过 2 MB")
-        key_text = raw.decode("utf-8", errors="strict")
-    if certificate and certificate.filename and private_key and private_key.filename:
-        try:
-            selected_certificate = _save_shared_certificate(db, certificate.filename, cert_text, key_text)
-        except HTTPException:
-            raise
-        except Exception:
-            raise HTTPException(400, "证书或私钥无法解析，请上传有效的 PEM 文件")
-    elif https_enabled and not selected_certificate and domain:
-        matches = _matching_certificates(db, domain)
-        if matches:
-            selected_certificate = matches[0]
-            cert_text = decrypt(selected_certificate.certificate_encrypted)
-            key_text = decrypt(selected_certificate.private_key_encrypted)
-            config.certificate_name = selected_certificate.name
-    if https_enabled:
-        if not domain:
-            raise HTTPException(400, "启用 SSL 前请填写域名")
-        if not cert_text or "BEGIN CERTIFICATE" not in cert_text:
-            raise HTTPException(400, "请上传 PEM 格式的 SSL 证书")
-        if not key_text or "PRIVATE KEY" not in key_text:
-            raise HTTPException(400, "请上传 PEM 格式的证书私钥")
-        try:
-            if not _certificate_covers_domain(cert_text, domain):
-                raise HTTPException(400, f"当前证书不包含域名 {domain}，请上传匹配该域名的证书")
-        except HTTPException:
-            raise
-        except Exception:
-            raise HTTPException(400, "SSL 证书无法解析，请上传有效的 PEM 证书")
-    elif not domain:
-        # Resetting a project to the platform-managed address must also detach
-        # its project-level certificate.  The shared certificate library is
-        # intentionally untouched so it can still be reused by other projects.
-        cert_text = ""
-        key_text = ""
-        selected_certificate = None
-        config.certificate_name = None
-    # Persist the user's choice before acquiring the project gateway lock.
-    # configure_platform_gateway refreshes these authoritative values so a
-    # deployment finishing concurrently cannot restore an older HTTPS state.
-    item.domain = domain or None
-    item.visit_path = visit_path
-    config.http_port = http_port
-    config.https_enabled = https_enabled
-    config.https_port = https_port
-    config.redirect_https = redirect_https
-    config.gateway_mode = gateway_mode
-    config.custom_routes_json = json.dumps(normalized_routes, ensure_ascii=False)
-    config.proxy_read_timeout = proxy_read_timeout
-    config.client_max_body_mb = client_max_body_mb
-    config.certificate_encrypted = encrypt(cert_text)
-    config.private_key_encrypted = encrypt(key_text)
-    config.certificate_id = selected_certificate.id if selected_certificate else None
-    db.add(config)
-    db.flush()
-    latest = db.scalar(select(Deployment).where(
-        Deployment.project_id == item_id,
-        Deployment.status == DeployStatus.success,
-        Deployment.host_port.is_not(None),
-    ).order_by(desc(Deployment.created_at)).limit(1))
-    if latest:
-        node = db.get(Node, latest.node_id)
-        effective_targets = _existing_project_gateway_targets(db, item_id)
-        route_groups = _runtime_service_gateway_routes(db, item, latest, node) if node else []
-        latest.access_url = configure_platform_gateway(
-            db, latest, node, latest.host_port, domain or None,
-            http_port=http_port, https_enabled=https_enabled and bool(domain), https_port=https_port,
-            redirect_https=redirect_https, certificate=cert_text, private_key=key_text,
-            upstreams=effective_targets or _project_gateway_targets(db, latest, node),
-            route_groups=route_groups or None, strategy=item.load_balance_strategy,
-        )
-    audit(db, user, "configure_domain", "project", item_id, f"domain={domain}; http={http_port}; https={https_enabled}:{https_port}; redirect={redirect_https}")
-    db.commit()
-    return get_project_domain_config(item_id, db, user)
-
-
-
-
-
 
 

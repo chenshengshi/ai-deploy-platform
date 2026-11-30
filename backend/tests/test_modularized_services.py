@@ -54,7 +54,6 @@ from app.source_inspection import (
     detect_frontend_public_base,
     detect_java_version,
 )
-from app.project_data.integration_analysis import _source_workspace_metadata
 
 
 class DeploymentSourceContractTests(unittest.TestCase):
@@ -62,19 +61,15 @@ class DeploymentSourceContractTests(unittest.TestCase):
         """The release pipeline must import every function it invokes."""
         self.assertIs(orchestrator.optimize_staged_sources, optimize_staged_sources)
 
-    def test_source_analysis_workspace_metadata_is_available_to_worker_entrypoint(self):
-        from app import main
-
-        self.assertIs(main._source_workspace_metadata, _source_workspace_metadata)
-
-    def test_main_runtime_views_keep_required_modular_helpers(self):
-        """Read-only gateway/data views must not fail after import cleanup."""
-        from app import main
-        from app.deployment.gateway import reconcile_runtime_frontend_routes
-        from app.deployment.naming import project_directory
-
-        self.assertIs(main.reconcile_runtime_frontend_routes, reconcile_runtime_frontend_routes)
-        self.assertIs(main.project_directory, project_directory)
+    def test_main_only_owns_chat_and_health_endpoints(self):
+        """Feature endpoints belong to their modules, not the application bootstrap."""
+        main_routes = {
+            (route.path, method)
+            for route in app.routes
+            for method in (getattr(route, "methods", None) or set())
+            if getattr(getattr(route, "endpoint", None), "__module__", "") == "app.main"
+        }
+        self.assertEqual(main_routes, {("/api/chat", "POST"), ("/api/health", "GET")})
 
     def test_launch_config_route_is_registered_once(self):
         routes = [
