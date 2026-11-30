@@ -57,6 +57,7 @@ from .deployment.external_preflight import validate_external_integrations_for_de
 from .deployment.recovery_route import router as deployment_recovery_router
 from .deployment.runtime_stop import stop_deployment_action, stop_project_runtime_action
 from .deployment.runtime_start import start_stopped_deployment_action
+from .deployment.runtime_rollback import rollback_deployment_action
 from .deployment.scaling import scale_project_service_all, scale_single_service
 from .deployment.launch_config import deployment_launch_config_service
 from .deployment.container_access import _container_access, router as container_access_router
@@ -2042,129 +2043,27 @@ def start_stopped_deployment(item_id: str, db: Session = Depends(get_db), user: 
 
 @app.post("/api/deployments/{item_id}/rollback")
 def rollback_deployment(item_id: str, db: Session = Depends(get_db), user: User = Depends(require(Role.admin, Role.deployer))):
-    """Switch a project back to a previously verified release without rebuilding it."""
-    target = db.get(Deployment, item_id)
-    if not target:
-        raise HTTPException(404, "发布版本不存在")
-    was_verified = is_verified_release(target)
-    if target.status != DeployStatus.stopped or not target.release or not target.access_url or not was_verified:
-        raise HTTPException(409, "只有曾经成功上线并通过访问验证的历史版本可以回滚；失败或构建中途停止的版本不能回滚")
-    project, node = db.get(Project, target.project_id), db.get(Node, target.node_id)
-    if not project or not node:
-        raise HTTPException(404, "项目或部署服务器不存在")
-    active_task = db.scalar(select(Deployment).where(
-        Deployment.project_id == project.id,
-        Deployment.node_id == node.id,
-        Deployment.status.in_([DeployStatus.queued, DeployStatus.running]),
-    ))
-    if active_task:
-        raise HTTPException(409, "当前有发布任务正在执行，请完成或停止后再回滚")
-    current = db.scalar(select(Deployment).where(
-        Deployment.project_id == project.id,
-        Deployment.node_id == node.id,
-        Deployment.id != target.id,
-        Deployment.status == DeployStatus.success,
-    ).order_by(Deployment.created_at.desc()))
-    if not current:
-        raise HTTPException(409, "当前没有可保护的线上版本；请使用“重新启用”而不是回滚")
-
-    target_original_started_at = target.started_at
-    target_original_finished_at = target.finished_at
-    # `start_deployment` uses the ordinary deployment cancellation guard.
-    # Historical releases are normally stored as `stopped`, so mark the
-    # selected release as active before launching it; otherwise the guard
-    # mistakes a valid rollback for a user-cancelled build.
-    target.status = DeployStatus.running
-    target.started_at = datetime.now(timezone.utc)
-    target.finished_at = None
-    target.error = None
-    target.log_text = ((target.log_text or "") + f"\n[回滚开始] 正在从版本 {current.release or current.id[:8]} 切换到 {target.release}，不重新构建镜像。\n")[-200_000:]
-    db.commit()
-
-    def apply_gateway(item: Deployment) -> str:
-        domain_config = db.get(ProjectDomainConfig, project.id)
+    def apply_gateway(item: Deployment, target_project: Project, target_node: Node) -> str:
+        domain_config = db.get(ProjectDomainConfig, target_project.id)
         defaults = db.get(DeploymentSettings, "default")
-        route_groups = _runtime_service_gateway_routes(db, project, item, node)
+        route_groups = _runtime_service_gateway_routes(db, target_project, item, target_node)
         access = configure_platform_gateway(
-            db, item, node, int(item.host_port), project.domain,
+            db, item, target_node, int(item.host_port), target_project.domain,
             http_port=domain_config.http_port if domain_config else (defaults.default_domain_http_port if defaults else 80),
             https_enabled=domain_config.https_enabled if domain_config else False,
             https_port=domain_config.https_port if domain_config else (defaults.default_domain_https_port if defaults else 443),
             redirect_https=domain_config.redirect_https if domain_config else True,
             certificate=decrypt(domain_config.certificate_encrypted) if domain_config else None,
             private_key=decrypt(domain_config.private_key_encrypted) if domain_config else None,
-            upstreams=_project_gateway_targets(db, item, node),
+            upstreams=_project_gateway_targets(db, item, target_node),
             route_groups=route_groups or None,
-            strategy=project.load_balance_strategy,
+            strategy=target_project.load_balance_strategy,
         )
         old_path = urlsplit(item.access_url or "").path
         if old_path and old_path != "/":
             access = access.rstrip("/") + old_path
         return access
-
-    current_stop_started = False
-    try:
-        output = start_deployment(target, project, node, db)
-        access = apply_gateway(target)
-        verify_access(db, target.id, access)
-        # `stop_deployment` updates port reservations in a short independent
-        # session. Commit the outer rollback transaction first, otherwise its
-        # reservation lock can make both sessions wait on each other forever.
-        db.commit()
-        current_stop_started = True
-        stop_output = stop_deployment(current, project, node, release_ports=True)
-        output += f"；原线上版本已安全停止：{stop_output}"
-    except Exception as exc:
-        recovery_errors = []
-        try:
-            # The candidate is always isolated by release. A failed switch must
-            # remove it before restoring traffic, otherwise a stopped record can
-            # leave healthy-looking historical containers behind.
-            stop_deployment(target, project, node, release_ports=True)
-        except Exception as cleanup_exc:
-            recovery_errors.append(f"候选版本清理失败：{cleanup_exc}")
-        try:
-            if current_stop_started:
-                start_deployment(current, project, node, db)
-            restored_access = apply_gateway(current)
-            verify_access(db, current.id, restored_access)
-        except Exception as restore_exc:
-            recovery_errors.append(f"原线上版本恢复失败：{restore_exc}")
-        restore_error = ("；" + "；".join(recovery_errors)) if recovery_errors else ""
-        target = db.get(Deployment, item_id)
-        target.status = DeployStatus.stopped
-        target.error = f"回滚失败：{exc}{restore_error}"
-        target.started_at = target_original_started_at
-        target.finished_at = target_original_finished_at
-        target.log_text = ((target.log_text or "") + f"[回滚失败] {exc}\n" + ("[恢复失败] " + restore_error + "\n" if restore_error else "[自动恢复] 已恢复回滚前的线上版本。\n"))[-200_000:]
-        db.commit()
-        invalidate_runtime_cache()
-        raise HTTPException(502, target.error)
-
-    current = db.get(Deployment, current.id)
-    current.status = DeployStatus.stopped
-    current.error = None
-    current.log_text = ((current.log_text or "") + f"\n[版本切换] 已回滚至版本 {target.release}。\n")[-200_000:]
-    target = db.get(Deployment, target.id)
-    target.status = DeployStatus.success
-    target.error = None
-    target.access_url = access
-    # Rollback is a runtime switch, not a new build. Preserve the historical
-    # deployment interval so the release list keeps reporting build duration
-    # instead of the time spent performing this rollback.
-    target.started_at = target_original_started_at
-    target.finished_at = target_original_finished_at
-    target.log_text = ((target.log_text or "") + f"[回滚完成] {output}；访问验证通过：{access}\n")[-200_000:]
-    audit(db, user, "rollback_deployment", "deployment", target.id, f"from={current.release};to={target.release}")
-    db.commit()
-    try:
-        scale_project(project.id, ScaleProjectIn(replicas=1), db, user)
-    except Exception as scale_exc:
-        target = db.get(Deployment, target.id)
-        target.log_text = ((target.log_text or "") + f"[副本同步] 主版本回滚成功，附加副本将在下次状态刷新时重试：{scale_exc}\n")[-200_000:]
-        db.commit()
-    invalidate_runtime_cache()
-    return {"ok": True, "verified": True, "release": target.release, "access_url": access}
+    return rollback_deployment_action(item_id, db, user, apply_gateway)
 
 
 
