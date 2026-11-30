@@ -1,5 +1,8 @@
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
+from app.deployment.build_context import ensure_context_ignore, ensure_generated_copy_inputs
 from app.deployment.build_repairs import apply_dockerfile_text_repairs
 
 
@@ -60,6 +63,26 @@ class DeploymentBuildRepairTests(unittest.TestCase):
         self.assertEqual(unchanged, dockerfile)
         self.assertIn("*/target/*.jar", repaired)
         self.assertIn("repair_maven_module_artifact_lookup", rules)
+
+    def test_runtime_dist_copy_is_reincluded_after_late_context_rewrite(self):
+        """A late runtime Dockerfile must override the broad dist ignore."""
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "web" / "dist").mkdir(parents=True)
+            (root / "web" / "dist" / "index.html").write_text("ok", encoding="utf-8")
+            dockerfile = root / ".yunzhou.web.runtime.Dockerfile"
+            dockerfile.write_text(
+                "FROM nginx:1.30.6-alpine\nCOPY web/dist/ /usr/share/nginx/html/\n",
+                encoding="utf-8",
+            )
+            ensure_context_ignore(root)
+
+            added = ensure_generated_copy_inputs(root, dockerfile)
+            rules = (root / ".dockerignore").read_text(encoding="utf-8").splitlines()
+
+            self.assertIn("!web/dist", added)
+            self.assertIn("!web/dist/**", rules)
+            self.assertGreater(rules.index("!web/dist/**"), rules.index("web/dist"))
 
 
 if __name__ == "__main__":
