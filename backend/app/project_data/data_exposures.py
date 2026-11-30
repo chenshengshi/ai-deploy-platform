@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import desc, select
 from sqlalchemy.orm import Session
+import yaml
 
 from ..audit import audit
 from ..auth import require
@@ -23,6 +24,36 @@ from .managed_credentials import managed_credentials_service
 
 
 router = APIRouter()
+
+
+def _compose_service_for_data_type(documents: list[dict], service: str) -> str | None:
+    """Resolve a logical MySQL/Redis credential to its actual Compose service.
+
+    Projects often name a MySQL service ``db`` or ``database`` instead of
+    ``mysql``.  An exposure override must extend that real service; adding a
+    new logical ``mysql`` section makes an invalid Compose file because it has
+    neither an image nor a build definition.
+    """
+    service = str(service or "").lower()
+    matches = ("mysql", "mariadb") if service == "mysql" else ("redis",)
+    direct = []
+    detected = []
+    for document in documents:
+        for name, definition in (document.get("services") or {}).items():
+            if not isinstance(definition, dict):
+                continue
+            normalized = str(name).lower()
+            evidence = normalized + " " + json.dumps(definition, ensure_ascii=False).lower()
+            if normalized == service:
+                direct.append(str(name))
+            elif any(token in evidence for token in matches):
+                detected.append(str(name))
+    # A matching canonical service is the clearest ownership signal.  If it
+    # does not exist, accept a single objectively matching service such as db.
+    if direct:
+        return direct[0]
+    unique = list(dict.fromkeys(detected))
+    return unique[0] if len(unique) == 1 else None
 
 
 def _project_data_exposures(item: Project) -> dict[str, dict]:
@@ -137,14 +168,7 @@ def _apply_data_exposure(item: Project, deployment: Deployment, node: Node, conf
     release_dir = f"{node.work_dir.rstrip('/')}/{project_directory(item)}/{deployment.release}"
     legacy_dir = f"{node.work_dir.rstrip('/')}/{item.name}/{deployment.release}"
     compose_names = [".yunzhou.ai.compose.yml", ".yunzhou.compose.yml", "docker-compose.yml", "docker-compose.yaml", "compose.yml", "compose.yaml"]
-    enabled = {name: cfg for name, cfg in configs.items()
-               if name in {"mysql", "redis"} and isinstance(cfg, dict) and cfg.get("enabled") and cfg.get("host_port")}
     target_ports = {"mysql": 3306, "redis": 6379}
-    lines = ["services:"]
-    for name, cfg in enabled.items():
-        mapped_port = int(cfg.get("target_port") or cfg["host_port"])
-        lines.extend([f"  {name}:", "    ports:", f"      - \"0.0.0.0:{mapped_port}:{target_ports[name]}\""])
-    encoded = base64.b64encode(("\n".join(lines) + "\n").encode()).decode()
     chain = "YZD" + hashlib.sha256(f"{item.id}:{changed_service}".encode()).hexdigest()[:10].upper()
     old_port = int(old_config.get("target_port") or old_config.get("host_port") or 0)
     cfg = configs.get(changed_service) or {}
@@ -160,18 +184,55 @@ def _apply_data_exposure(item: Project, deployment: Deployment, node: Node, conf
         main_file = next((name for name in compose_names if ssh.run(f"test -f {shlex.quote(actual + '/' + name)}")[0] == 0), "")
         if not main_file:
             raise HTTPException(409, "当前项目不是 Compose 多服务部署，无法开放数据服务端口")
+        document_names = list(dict.fromkeys([main_file, ".yunzhou.data.yml"]))
+        documents = []
+        for name in document_names:
+            code, text = ssh.run(f"test -f {shlex.quote(actual + '/' + name)} && cat {shlex.quote(actual + '/' + name)}")
+            if code or not text.strip():
+                continue
+            try:
+                value = yaml.safe_load(text) or {}
+            except yaml.YAMLError as exc:
+                raise HTTPException(409, f"无法读取运行版本的 Compose 文件 {name}：{exc}")
+            if isinstance(value, dict):
+                documents.append(value)
+        enabled = {
+            name: cfg for name, cfg in configs.items()
+            if name in target_ports and isinstance(cfg, dict) and cfg.get("enabled") and cfg.get("host_port")
+        }
+        runtime_services = {
+            name: _compose_service_for_data_type(documents, name)
+            for name in enabled
+        }
+        changed_runtime_service = _compose_service_for_data_type(documents, changed_service)
+        unresolved = [name.upper() for name, actual_name in runtime_services.items() if not actual_name]
+        if unresolved:
+            raise HTTPException(409, "当前运行版本未识别到 " + "、".join(unresolved) + " 容器，无法开放外部访问")
+        if not changed_runtime_service:
+            raise HTTPException(409, f"当前运行版本未识别到 {changed_service.upper()} 容器，无法开放外部访问")
+        lines = ["services:"]
+        for name, cfg in enabled.items():
+            mapped_port = int(cfg.get("target_port") or cfg["host_port"])
+            lines.extend([
+                f"  {runtime_services[name]}:",
+                "    ports:",
+                f"      - \"0.0.0.0:{mapped_port}:{target_ports[name]}\"",
+            ])
+        encoded = base64.b64encode(("\n".join(lines) + "\n").encode()).decode()
         override_path = actual + "/.yunzhou.external-access.yml"
         command = f"printf %s {shlex.quote(encoded)} | base64 -d > {shlex.quote(override_path)}" if enabled else f"rm -f -- {shlex.quote(override_path)}"
         code, output = ssh.run(command)
         if code:
             raise HTTPException(502, "写入外部访问配置失败：" + output[-500:])
         files = [main_file]
+        if ".yunzhou.data.yml" != main_file and ssh.run(f"test -f {shlex.quote(actual + '/.yunzhou.data.yml')}")[0] == 0:
+            files.append(".yunzhou.data.yml")
         if ssh.run(f"test -f {shlex.quote(actual + '/.yunzhou.images.yml')}")[0] == 0:
             files.append(".yunzhou.images.yml")
         if enabled:
             files.append(".yunzhou.external-access.yml")
         args = " ".join(f"-f {shlex.quote(name)}" for name in files)
-        code, output = ssh.run(f"cd {shlex.quote(actual)} && docker compose -p {shlex.quote('yz-' + item.slug)} {args} up -d --no-deps --force-recreate {shlex.quote(changed_service)}", timeout=180)
+        code, output = ssh.run(f"cd {shlex.quote(actual)} && docker compose -p {shlex.quote('yz-' + item.slug)} {args} up -d --no-deps --force-recreate {shlex.quote(changed_runtime_service or changed_service)}", timeout=180)
         if code:
             raise HTTPException(502, "应用端口映射失败：" + output[-1200:])
         cleanup = f"iptables -D DOCKER-USER -p tcp --dport {old_port or new_port} -j {chain} 2>/dev/null || true; iptables -F {chain} 2>/dev/null || true; iptables -X {chain} 2>/dev/null || true"
