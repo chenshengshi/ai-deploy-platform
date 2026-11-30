@@ -39,6 +39,7 @@ from .user_management import router as user_management_router
 from .backup import router as backup_router, start_backup_scheduler
 from .bootstrap.startup import startup
 from .certificates import _certificate_view, _domain_matches_pattern, _matching_certificates, _save_shared_certificate, _validated_certificate_material
+from .certificate_routes import router as certificate_routes_router
 from .chat.diagnostics import deployment_from_message_url, diagnose_blank_frontend
 from .chat.external_services import extract_external_mysql_config
 from .chat.intents import explicit_project_match, fallback_action_from_message, fuzzy_project_match, is_confirmation, normalize_message
@@ -141,6 +142,7 @@ app.add_middleware(
     allow_headers=["Authorization", "Content-Type"],
 )
 app.include_router(backup_router)
+app.include_router(certificate_routes_router)
 app.include_router(container_access_router)
 app.include_router(registry_router)
 app.include_router(project_deletion_router)
@@ -772,7 +774,6 @@ def test_project_integration(item_id: str, body: dict, db: Session = Depends(get
     return {"ok": True, "message": f"已从 {node.name} 验证 {service.upper()} 连接和认证均正常"}
 
 
-@app.get("/api/certificates")
 def list_certificates(domain: str = "", db: Session = Depends(get_db), _: User = Depends(current_user)):
     items = _matching_certificates(db, domain.strip().lower()) if domain.strip() else db.scalars(select(CertificateStore).order_by(CertificateStore.expires_at.desc())).all()
     auto_selected_ids = set()
@@ -930,7 +931,6 @@ async def update_certificate(
     return _certificate_view(item, db)
 
 
-@app.delete("/api/certificates/{certificate_id}")
 def delete_certificate(certificate_id: str, db: Session = Depends(get_db), user: User = Depends(require(Role.admin))):
     item = db.get(CertificateStore, certificate_id)
     if not item:
