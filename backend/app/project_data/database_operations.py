@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session
 
 from ..audit import audit
 from ..config import decrypt
+from ..deployment.integration_environment import canonical_integration_values
 from ..deployment.integrations import environment_values
 from ..deployment.naming import project_directory
 from ..models import AuditLog, DeployStatus, Deployment, Node, Project, User
@@ -26,7 +27,7 @@ from .sql_safety import high_risk_matches, is_high_risk_sql, sql_kind
 _migration_locks: dict[str, threading.Lock] = {}
 
 def _external_mysql_config(project: Project) -> dict | None:
-    values = environment_values(decrypt(project.env_text_encrypted) or "")
+    values = canonical_integration_values(environment_values(decrypt(project.env_text_encrypted) or ""))
     if values.get("YUNZHOU_MYSQL_MODE", "").lower() != "external":
         return None
     required = {

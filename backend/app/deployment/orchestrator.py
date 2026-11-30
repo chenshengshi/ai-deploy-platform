@@ -52,6 +52,7 @@ from .gateway import (
 )
 from .image_cleanup import cleanup_incomplete_release_images, cleanup_old_project_images
 from .integration_reconcile import adapt_plan_to_current_integrations, reconcile_managed_integrations
+from .integration_environment import canonical_integration_values
 from .integrations import effective_project_environment, environment_values, external_integration_preflight, store_managed_values
 from .managed_configuration import (
     apply_ai_inferred_config,
@@ -376,7 +377,7 @@ def execute(deployment_id: str) -> None:
                     log(dep.id, "[外接服务预检] " + evidence + "\n")
                     ai_checkpoint(dep.id, "配置预检", evidence)
                     raise RuntimeError("[需要配置] " + evidence)
-                external_values = environment_values(decrypt(project.env_text_encrypted) or "")
+                external_values = canonical_integration_values(environment_values(decrypt(project.env_text_encrypted) or ""))
                 if external_values.get("YUNZHOU_MYSQL_MODE", "managed").lower() == "external":
                     external_host = external_values.get("YUNZHOU_MYSQL_HOST", "").strip()
                     external_port = external_values.get("YUNZHOU_MYSQL_PORT", "").strip()
@@ -612,7 +613,7 @@ def execute(deployment_id: str) -> None:
                     # touched. This catches ordering/interpolation regressions
                     # without exposing credentials in logs.
                     required_external = []
-                    external_values = environment_values(decrypt(project.env_text_encrypted) or "")
+                    external_values = canonical_integration_values(environment_values(decrypt(project.env_text_encrypted) or ""))
                     if external_values.get("YUNZHOU_MYSQL_MODE", "managed").lower() == "external":
                         required_external.extend([
                             "YUNZHOU_MYSQL_HOST", "YUNZHOU_MYSQL_PORT",

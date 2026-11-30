@@ -3783,9 +3783,8 @@ function ProjectDetail({
     host: "REDIS_HOST", port: "REDIS_PORT", database: "REDIS_DATABASE", password: "REDIS_PASSWORD",
   };
   const integrationValue = (service, field, binding) => envValues[binding[field]] ?? envValues[`YUNZHOU_${service.toUpperCase()}_${field.toUpperCase()}`] ?? "";
-  const setIntegrationValue = (service, field, binding, value) => setEnvValues({
+  const setIntegrationValue = (_service, field, binding, value) => setEnvValues({
     [binding[field]]: value,
-    [`YUNZHOU_${service.toUpperCase()}_${field.toUpperCase()}`]: value,
   });
   const deployButtonText = activeDeployment
     ? "已有任务进行中"

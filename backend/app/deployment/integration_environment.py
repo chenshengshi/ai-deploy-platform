@@ -10,6 +10,21 @@ INTEGRATION_FIELDS = {
     "REDIS": ("HOST", "PORT"),
 }
 
+_SOURCE_ALIASES = {
+    "MYSQL": {
+        "HOST": ("MYSQL_HOST", "DB_HOST", "DATABASE_HOST"),
+        "PORT": ("MYSQL_PORT", "DB_PORT", "DATABASE_PORT"),
+        "DATABASE": ("MYSQL_DATABASE", "DB_DATABASE", "DB_NAME", "DATABASE_NAME"),
+        "USERNAME": ("MYSQL_USERNAME", "MYSQL_USER", "DB_USERNAME", "DB_USER", "DATABASE_USERNAME"),
+        "PASSWORD": ("MYSQL_PASSWORD", "DB_PASSWORD", "DATABASE_PASSWORD"),
+    },
+    "REDIS": {
+        "HOST": ("REDIS_HOST", "CACHE_HOST"), "PORT": ("REDIS_PORT", "CACHE_PORT"),
+        "DATABASE": ("REDIS_DATABASE", "REDIS_DB", "CACHE_DATABASE"),
+        "PASSWORD": ("REDIS_PASSWORD", "CACHE_PASSWORD"),
+    },
+}
+
 
 def environment_values(text: str | None) -> dict[str, str]:
     values: dict[str, str] = {}
@@ -20,10 +35,31 @@ def environment_values(text: str | None) -> dict[str, str]:
     return values
 
 
+def canonical_integration_values(values: dict[str, str]) -> dict[str, str]:
+    """Derive platform-only connection aliases from the project's real keys.
+
+    The returned mapping is used only while planning/deploying.  It never
+    writes ``YUNZHOU_*`` connection values back into the user's environment.
+    """
+    result = dict(values)
+    for service, fields in _SOURCE_ALIASES.items():
+        if result.get(f"YUNZHOU_{service}_MODE", "managed").lower() != "external":
+            continue
+        for suffix, aliases in fields.items():
+            internal = f"YUNZHOU_{service}_{suffix}"
+            if result.get(internal):
+                continue
+            for key in aliases:
+                if result.get(key):
+                    result[internal] = result[key]
+                    break
+    return result
+
+
 def effective_project_environment(project: Project) -> str:
     managed_values = environment_values((project.managed_env_text or "").strip())
     user_values = environment_values((decrypt(project.env_text_encrypted) or "").strip())
-    values = {**managed_values, **user_values}
+    values = canonical_integration_values({**managed_values, **user_values})
     for service in ("MYSQL", "REDIS"):
         if user_values.get(f"YUNZHOU_{service}_MODE", "managed").lower() != "external":
             for key, value in managed_values.items():
@@ -40,8 +76,8 @@ def effective_project_environment(project: Project) -> str:
 
 
 def external_integration_preflight(project: Project, env_text: str) -> list[str]:
-    user_values = environment_values(decrypt(project.env_text_encrypted) or "")
-    effective = environment_values(env_text)
+    user_values = canonical_integration_values(environment_values(decrypt(project.env_text_encrypted) or ""))
+    effective = canonical_integration_values(environment_values(env_text))
     errors: list[str] = []
     for service, suffixes in INTEGRATION_FIELDS.items():
         if user_values.get(f"YUNZHOU_{service}_MODE", "managed").lower() != "external":
