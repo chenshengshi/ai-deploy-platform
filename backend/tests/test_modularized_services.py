@@ -71,6 +71,21 @@ class DeploymentSourceContractTests(unittest.TestCase):
         ]
         self.assertEqual(routes.count(("/api/deployments/{item_id}/launch-config", "GET")), 1)
 
+    def test_node_management_routes_are_registered_once(self):
+        routes = [
+            (route.path, method)
+            for route in app.routes
+            for method in (getattr(route, "methods", None) or set())
+        ]
+        for route in (
+            ("/api/nodes", "GET"),
+            ("/api/nodes", "POST"),
+            ("/api/nodes/resources", "GET"),
+            ("/api/nodes/{item_id}/docker-proxy-status", "GET"),
+            ("/api/nodes/{item_id}/docker-proxy-config", "PUT"),
+        ):
+            self.assertEqual(routes.count(route), 1, route)
+
     def test_api_method_and_path_pairs_are_unique(self):
         routes = [
             (route.path, method)
