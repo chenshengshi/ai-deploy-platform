@@ -62,12 +62,10 @@ from .deployer import _complete_source_compose, cleanup_registry_versions, choos
 from .experience import contains_corruption, portable_experience, prepare_new_experience
 from .login_security import clear_login_failures, enforce_login_source_limit, login_source_ip as _login_source_ip, record_login_failure
 from .node_management import (
-    apply_node_docker_proxy,
     require_reachable_node,
     router as node_management_router,
 )
-from .models import AiConfig, AuditLog, CertificateStore, ChatMessage, ChatSession, DeployStatus, Deployment, DeploymentExperience, DeploymentPortReservation, DeploymentSettings, GitCredential, Node, PasswordHistory, Project, ProjectAccess, ProjectDomainConfig, ProjectReplica, Role, SecurityConfig, SourceType, SystemProxy, User
-from .proxy import get_proxy_config, proxy_for, proxy_with_auth
+from .models import AiConfig, AuditLog, CertificateStore, ChatMessage, ChatSession, DeployStatus, Deployment, DeploymentExperience, DeploymentPortReservation, DeploymentSettings, GitCredential, Node, PasswordHistory, Project, ProjectAccess, ProjectDomainConfig, ProjectReplica, Role, SecurityConfig, SourceType, User
 from .runtime_cache import invalidate_runtime_cache, read_runtime_cache as _runtime_cache_read, runtime_cache_key as _runtime_cache_key, runtime_cache_lock, write_runtime_cache as _runtime_cache_write
 from .deployment.runtime_snapshot import runtime_snapshot
 from .deployment.settings import get_deployment_settings
@@ -100,6 +98,7 @@ from .project_setup import (
     router as project_setup_router,
 )
 from .system_settings.ai import router as ai_settings_router
+from .system_settings.network import router as network_settings_router
 from .runtime_scaling import _next_service_instance_name, _replicas_for_scale_down, _service_instance_prefix, _service_instance_sequence
 from .runtime_topology import _NON_SCALABLE_SERVICES, _route_groups_for_services, _runtime_entry_is_data, _runtime_entry_is_running, _service_role, _traffic_plan
 from .schemas import (
@@ -121,8 +120,6 @@ from .schemas import (
     SecuritySettingsOut,
     SqlConsoleIn,
     ProjectOut,
-    ProxyConfigIn,
-    ProxyConfigOut,
     TokenOut,
     UserCreate,
     UserOut,
@@ -156,6 +153,7 @@ app.include_router(audit_routes_router)
 app.include_router(node_management_router)
 app.include_router(git_credentials_router)
 app.include_router(project_setup_router)
+app.include_router(network_settings_router)
 
 
 @app.post("/api/chat", response_model=ChatOut)
@@ -2630,9 +2628,6 @@ def project_data_resources(item_id: str, db: Session = Depends(get_db), _: User 
         "next_step": "连接凭据保持隐藏。绑定并测试数据库连接、完成备份后，平台才会允许执行迁移。",
     }
 
-
-
-
 @app.post("/api/projects/{item_id}/sql-console")
 def project_sql_console(
     item_id: str,
@@ -3246,54 +3241,6 @@ def deployment_recovery_analysis(item_id: str, db: Session = Depends(get_db), _:
 
 
 
-@app.get("/api/settings/proxy", response_model=ProxyConfigOut)
-def get_system_proxy(db: Session = Depends(get_db), _: User = Depends(require(Role.admin))):
-    item = get_proxy_config(db)
-    if not item:
-        return ProxyConfigOut()
-    required = ["registry", "yunzhou.hub", "yunzhou.hub:5000"]
-    no_proxy = ",".join(dict.fromkeys([x.strip() for x in (item.no_proxy or "").split(",") if x.strip()] + required))
-    return ProxyConfigOut(id=item.id, enabled=item.enabled, http_proxy=item.http_proxy, https_proxy=item.https_proxy, proxy_username=item.proxy_username or "", has_proxy_password=bool(item.proxy_password_encrypted), no_proxy=no_proxy)
-
-
-@app.put("/api/settings/proxy", response_model=ProxyConfigOut)
-def set_system_proxy(body: ProxyConfigIn, db: Session = Depends(get_db), user: User = Depends(require(Role.admin))):
-    if body.enabled and not (body.http_proxy or body.https_proxy):
-        raise HTTPException(400, "启用代理时必须填写代理地址")
-    item = get_proxy_config(db) or SystemProxy()
-    required = ["registry", "yunzhou.hub", "yunzhou.hub:5000"]
-    no_proxy = ",".join(dict.fromkeys([x.strip() for x in body.no_proxy.split(",") if x.strip()] + required))
-    item.enabled, item.http_proxy, item.https_proxy, item.no_proxy = body.enabled, body.http_proxy.strip(), body.https_proxy.strip(), no_proxy
-    item.proxy_username = body.proxy_username.strip()
-    if body.proxy_password:
-        item.proxy_password_encrypted = encrypt(body.proxy_password)
-    elif not item.proxy_username:
-        item.proxy_password_encrypted = None
-    db.add(item)
-    db.flush()
-    audit(db, user, "update_system_proxy", "system_proxy", item.id, "enabled" if item.enabled else "disabled")
-    db.commit()
-    db.refresh(item)
-    # The database is the source of truth, but Docker reads a generated
-    # systemd file on every enabled node. Keep both layers synchronized so a
-    # saved NO_PROXY change cannot leave targets silently using stale values.
-    enabled_nodes = db.scalars(select(Node).where(Node.docker_proxy_enabled == True)).all()
-    gateway = platform_gateway_node(db)
-    enabled_nodes.sort(key=lambda node: bool(gateway and node.id == gateway.id))
-    sync_errors = []
-    for node in enabled_nodes:
-        try:
-            apply_node_docker_proxy(node, db, item.enabled)
-        except Exception as exc:
-            node.docker_proxy_status = "error"
-            node.docker_proxy_error = str(exc)
-            sync_errors.append(f"{node.name}: {str(exc)[:180]}")
-    db.commit()
-    if sync_errors:
-        raise HTTPException(502, "代理设置已保存，但以下服务器同步失败：" + "；".join(sync_errors))
-    return ProxyConfigOut(id=item.id, enabled=item.enabled, http_proxy=item.http_proxy, https_proxy=item.https_proxy, proxy_username=item.proxy_username or "", has_proxy_password=bool(item.proxy_password_encrypted), no_proxy=item.no_proxy)
-
-
 @app.get("/api/settings/security", response_model=SecuritySettingsOut)
 def read_security_settings(db: Session = Depends(get_db), _: User = Depends(require(Role.admin))):
     return security_config_view(get_security_config(db))
@@ -3482,41 +3429,4 @@ def cleanup_registry_now(db: Session = Depends(get_db), user: User = Depends(req
     }
 
 
-@app.post("/api/settings/proxy/test")
-def test_system_proxy(body: ProxyConfigIn, db: Session = Depends(get_db), _: User = Depends(require(Role.admin))):
-    import time
-    saved = get_proxy_config(db)
-    password = body.proxy_password or (decrypt(saved.proxy_password_encrypted) if saved and saved.proxy_username == body.proxy_username else "")
-    proxy = proxy_with_auth(body.https_proxy or body.http_proxy, body.proxy_username.strip(), password or "")
-    if not proxy:
-        raise HTTPException(400, "请先填写 HTTP 或 HTTPS 代理地址")
-    started = time.perf_counter()
-    try:
-        with httpx.Client(proxy=proxy, trust_env=False, timeout=8, verify=False) as client:
-            # This endpoint is intentionally unrelated to the configured AI
-            # provider. Proxy connectivity and AI API authentication are two
-            # separate checks; a proxy test must never require an AI key.
-            response = client.get("https://www.gstatic.com/generate_204")
-        elapsed = round((time.perf_counter() - started) * 1000)
-        if 200 <= response.status_code < 400:
-            message = "代理通道可用，HTTPS 网络连通正常"
-            severity = "success"
-        else:
-            message = f"代理已建立连接，但公共连通性地址返回 HTTP {response.status_code}"
-            severity = "warning"
-        return {
-            "ok": True,
-            "route": "proxy",
-            "detail": (body.https_proxy or body.http_proxy),
-            "status_code": response.status_code,
-            "latency_ms": elapsed,
-            "authenticated": True,
-            "target_requires_auth": False,
-            "severity": severity,
-            "message": message,
-        }
-    except Exception as exc:
-        if "407" in str(exc) or "Proxy Authentication Required" in str(exc):
-            raise HTTPException(502, "代理服务器要求身份认证（HTTP 407），请展开“代理认证”填写用户名和密码") from exc
-        raise HTTPException(502, f"代理地址不可用：{exc}") from exc
 

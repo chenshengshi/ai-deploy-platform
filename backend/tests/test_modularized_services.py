@@ -115,6 +115,19 @@ class DeploymentSourceContractTests(unittest.TestCase):
         ):
             self.assertEqual(routes.count(route), 1, route)
 
+    def test_network_proxy_routes_are_registered_once(self):
+        routes = [
+            (route.path, method)
+            for route in app.routes
+            for method in (getattr(route, "methods", None) or set())
+        ]
+        for route in (
+            ("/api/settings/proxy", "GET"),
+            ("/api/settings/proxy", "PUT"),
+            ("/api/settings/proxy/test", "POST"),
+        ):
+            self.assertEqual(routes.count(route), 1, route)
+
     def test_api_method_and_path_pairs_are_unique(self):
         routes = [
             (route.path, method)
