@@ -1613,13 +1613,6 @@ def plan_log(plan: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
-def project_deployment_plan(item_id: str, node_id: str, db: Session = Depends(get_db), _: User = Depends(current_user)):
-    project, node = db.get(Project, item_id), db.get(Node, node_id)
-    if not project or not node:
-        raise HTTPException(404, "项目或节点不存在")
-    return make_deployment_plan(project, node, db)
-
-
 @app.post("/api/projects/{item_id}/deploy", response_model=DeploymentOut)
 def deploy(item_id: str, body: DeployIn, db: Session = Depends(get_db), user: User = Depends(require(Role.admin, Role.deployer))):
     project, node = db.get(Project, item_id), db.get(Node, body.node_id)
