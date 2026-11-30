@@ -56,6 +56,8 @@ from .system_settings.network import router as network_settings_router
 from .system_settings.deployment import router as deployment_settings_router
 from .system_settings.security import router as security_settings_router
 from .system_settings.branding import router as branding_settings_router
+from .open_api.token_routes import router as open_api_token_router
+from .open_api.deployment_routes import router as open_api_deployment_router
 from .schemas import (
     ChatIn,
     ChatOut,
@@ -105,6 +107,8 @@ app.include_router(network_settings_router)
 app.include_router(deployment_settings_router)
 app.include_router(security_settings_router)
 app.include_router(branding_settings_router)
+app.include_router(open_api_token_router)
+app.include_router(open_api_deployment_router)
 app.include_router(auth_router)
 app.include_router(user_management_router)
 app.include_router(integration_test_router)

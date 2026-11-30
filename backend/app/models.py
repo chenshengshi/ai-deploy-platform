@@ -57,6 +57,52 @@ class User(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
 
+class OpenApiToken(Base):
+    """Service token for a trusted system-to-system integration.
+
+    The raw value is deliberately never persisted.  It is shown once when a
+    token is created or rotated and all later authentication uses its digest.
+    """
+
+    __tablename__ = "open_api_tokens"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    name: Mapped[str] = mapped_column(String(100), unique=True, index=True)
+    token_prefix: Mapped[str] = mapped_column(String(24), index=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    active: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_by: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class OpenApiProjectLink(Base):
+    """Stable external project identity without exposing Yunzhou's project id."""
+
+    __tablename__ = "open_api_project_links"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    external_project_id: Mapped[str] = mapped_column(String(160), unique=True, index=True)
+    project_id: Mapped[str] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), unique=True, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
+
+
+class OpenApiDeploymentJob(Base):
+    """Small durable task record returned to an external caller."""
+
+    __tablename__ = "open_api_deployment_jobs"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    token_id: Mapped[str] = mapped_column(String(36), index=True)
+    project_id: Mapped[str] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    node_id: Mapped[str] = mapped_column(ForeignKey("nodes.id"), index=True)
+    deployment_id: Mapped[str | None] = mapped_column(ForeignKey("deployments.id", ondelete="SET NULL"), nullable=True, index=True)
+    status: Mapped[str] = mapped_column(String(32), default="queued", index=True)
+    stage: Mapped[str] = mapped_column(String(80), default="等待分析")
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
+
+
 class PasswordHistory(Base):
     __tablename__ = "password_history"
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)

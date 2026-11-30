@@ -8645,6 +8645,7 @@ function SettingsPage({ me }) {
     ["certificates", "证书管理", KeyRound],
     ["retained", "保留数据卷", Boxes],
     ["security", "安全设置", ShieldCheck],
+    ["open-api", "开放接口", KeyRound],
     ["audit", "日志审计", Activity],
     ["system", "系统信息", Activity],
   ].filter(([id]) => isAdmin || id === "credentials");
@@ -8676,6 +8677,7 @@ function SettingsPage({ me }) {
           {tab === "certificates" && <CertificateSettings notify={notify} />}{" "}
           {tab === "retained" && <RetainedDataSettings notify={notify} />}{" "}
           {tab === "security" && <SecuritySettings />}{" "}
+          {tab === "open-api" && <OpenApiTokenSettings notify={notify} />}{" "}
           {tab === "experience" && <ExperienceSettings notify={notify} />}{" "}
           {tab === "audit" && <AuditSettings />}{" "}
           {tab === "system" && <SystemInfo />}
@@ -8683,6 +8685,71 @@ function SettingsPage({ me }) {
       </div>
     </>
   );
+}
+
+function OpenApiTokenSettings({ notify }) {
+  const [items, setItems] = useState(null);
+  const [creating, setCreating] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [secret, setSecret] = useState(null);
+  const [form, setForm] = useState({ name: "", expires: "365" });
+  const load = () => api("/settings/open-api/tokens").then(setItems).catch((error) => notify(error.message, "error"));
+  useEffect(load, []);
+  const body = () => ({ name: form.name.trim(), expires_in_days: form.expires === "never" ? null : 365 });
+  const copy = async (value) => {
+    try { await navigator.clipboard.writeText(value); notify("已复制 Token，请立即保存到应用工坊服务器"); }
+    catch { notify("复制失败，请手动复制", "error"); }
+  };
+  const create = async () => {
+    if (!form.name.trim()) return notify("请填写 Token 名称", "error");
+    setBusy(true);
+    try {
+      const result = await api("/settings/open-api/tokens", { method: "POST", body: JSON.stringify(body()) });
+      setSecret(result); setCreating(false); setForm({ name: "", expires: "365" }); load();
+    } catch (error) { notify(error.message, "error"); } finally { setBusy(false); }
+  };
+  const toggle = async (item) => {
+    setBusy(true);
+    try { await api(`/settings/open-api/tokens/${item.id}/toggle`, { method: "POST" }); load(); }
+    catch (error) { notify(error.message, "error"); } finally { setBusy(false); }
+  };
+  const rotate = async (item) => {
+    if (!window.confirm(`重置“${item.name}”后，旧 Token 会立即失效。确定继续吗？`)) return;
+    setBusy(true);
+    try {
+      const result = await api(`/settings/open-api/tokens/${item.id}/rotate`, { method: "POST", body: JSON.stringify({ name: item.name, expires_in_days: item.expires_at ? 365 : null }) });
+      setSecret(result); load();
+    } catch (error) { notify(error.message, "error"); } finally { setBusy(false); }
+  };
+  const remove = async (item) => {
+    if (!window.confirm(`确定删除“${item.name}”吗？删除后该系统将无法继续调用云舟。`)) return;
+    setBusy(true);
+    try { await api(`/settings/open-api/tokens/${item.id}`, { method: "DELETE" }); load(); }
+    catch (error) { notify(error.message, "error"); } finally { setBusy(false); }
+  };
+  return <>
+    <div className="toolbar">
+      <div><h2>开放接口</h2><p>为数灵应用工坊等可信系统创建部署凭证</p></div>
+      <button className="primary" onClick={() => setCreating(true)}><Plus /> 新增 Token</button>
+    </div>
+    <div className="panel security-card security-encryption-card">
+      <KeyRound /><div><h3>系统对系统的部署凭证</h3><p>Token 仅在新建或重置时显示一次。可选一年有效或永久有效，停用后立即失效。</p></div>
+    </div>
+    {!items ? <div className="panel settings-loading"><LoaderCircle className="spin" /> 正在读取 Token…</div> : items.length ? (
+      <div className="panel table-panel"><table><thead><tr><th>名称</th><th>Token 标识</th><th>状态</th><th>有效期</th><th>最近使用</th><th>操作</th></tr></thead><tbody>
+        {items.map((item) => <tr key={item.id}><td><b>{item.name}</b></td><td><code>{item.token_prefix}…</code></td><td><Badge tone={item.active ? "success" : "muted"}>{item.active ? "正常" : "已停用"}</Badge></td><td>{item.expires_at ? time(item.expires_at) : "永久有效"}</td><td>{item.last_used_at ? time(item.last_used_at) : "尚未使用"}</td><td className="table-actions"><button disabled={busy} onClick={() => toggle(item)}>{item.active ? "停用" : "启用"}</button><button disabled={busy} onClick={() => rotate(item)}>重置</button><button className="danger-link" disabled={busy} onClick={() => remove(item)}><Trash2 /> 删除</button></td></tr>)}
+      </tbody></table></div>
+    ) : <Empty icon={KeyRound} text="还没有开放接口 Token" />}
+    {creating && <Modal title="新增开放接口 Token" onClose={() => !busy && setCreating(false)}>
+      <div className="form-grid"><Field label="名称" hint="例如：数灵应用工坊"><input autoFocus value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} placeholder="填写调用系统名称" /></Field><Field label="有效期"><select value={form.expires} onChange={(event) => setForm({ ...form, expires: event.target.value })}><option value="365">一年有效（推荐）</option><option value="never">永久有效</option></select></Field></div>
+      <div className="modal-actions"><button className="ghost" disabled={busy} onClick={() => setCreating(false)}>取消</button><button className="primary" disabled={busy} onClick={create}>{busy && <LoaderCircle className="spin" />}创建 Token</button></div>
+    </Modal>}
+    {secret && <Modal title="请立即保存 Token" onClose={() => setSecret(null)}>
+      <p className="modal-copy">这是唯一一次显示完整 Token。请将它保存到应用工坊服务器的环境变量中；关闭后云舟也无法再次查看。</p>
+      <div className="secret-value"><code>{secret.token}</code><button onClick={() => copy(secret.token)}><Copy /> 复制</button></div>
+      <div className="modal-actions"><button className="primary" onClick={() => setSecret(null)}>我已保存</button></div>
+    </Modal>}
+  </>;
 }
 
 function GitCredentialSettings() {

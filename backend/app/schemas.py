@@ -26,6 +26,41 @@ class TokenOut(BaseModel):
     token_type: str = "bearer"
 
 
+class OpenApiTokenCreate(BaseModel):
+    name: str = Field(min_length=2, max_length=100)
+    # ``None`` intentionally means a long-lived machine integration token.
+    # The UI only offers one year or permanent to keep the choice clear.
+    expires_in_days: int | None = Field(default=365, ge=1, le=3650)
+
+
+class OpenApiTokenOut(ORM):
+    id: str
+    name: str
+    token_prefix: str
+    active: bool
+    expires_at: datetime | None
+    created_at: datetime
+    last_used_at: datetime | None
+
+
+class OpenApiTokenSecretOut(OpenApiTokenOut):
+    token: str
+
+
+class OpenApiDeploymentOut(ORM):
+    task_id: str
+    external_project_id: str
+    project_id: str
+    status: str
+    stage: str
+    error: str | None = None
+    deployment_id: str | None = None
+    release_id: str | None = None
+    access: dict[str, str | None]
+    created_at: datetime
+    updated_at: datetime
+
+
 class UserCreate(BaseModel):
     username: str = Field(min_length=3, max_length=64)
     display_name: str = Field(min_length=2, max_length=20)
