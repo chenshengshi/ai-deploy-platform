@@ -29,7 +29,6 @@ from .deployment.ports import choose_port
 from .deployment.release_cleanup import delete_deployment_resources
 from .deployment.release_runtime import start_deployment, stop_deployment
 from .deployment.source_paths import git_source_location
-from .deployment.source_repair import apply_safe_build_repairs
 from .deployment.source_staging import stage_source
 from .source_inspection import (
     _FRONTEND_API_ENV_KEYS,

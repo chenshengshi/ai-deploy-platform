@@ -14,7 +14,6 @@ from app.build_planning import (
 )
 from app.config import encrypt, settings
 from app.deployer import (
-    apply_safe_build_repairs,
     _compose_service_container_port,
     _compose_service_mapping,
     _dockerfile_exposed_port,
@@ -38,7 +37,6 @@ from app.deployment.release_runtime import (
     start_deployment as modular_start_deployment,
     stop_deployment as modular_stop_deployment,
 )
-from app.deployment.source_repair import apply_safe_build_repairs as modular_apply_safe_build_repairs
 from app.deployment.source_optimization import optimize_staged_sources
 from app.deployment import orchestrator
 from app.deployment.integration_reconcile import reconcile_managed_integrations as modular_reconcile_managed_integrations
@@ -162,20 +160,10 @@ class DeploymentSourceContractTests(unittest.TestCase):
         self.assertIs(stop_deployment, modular_stop_deployment)
         self.assertIs(delete_deployment_resources, modular_delete_deployment_resources)
         self.assertIs(restore_release_images, modular_restore_release_images)
-        self.assertIs(apply_safe_build_repairs, modular_apply_safe_build_repairs)
         self.assertIs(prepare_build, modular_prepare_build)
         self.assertIs(prepare_compose_image_override, modular_prepare_compose_image_override)
         self.assertIs(split_compose_runtime, modular_split_compose_runtime)
         self.assertIs(reconcile_managed_integrations, modular_reconcile_managed_integrations)
-
-    def test_frontend_base_repair_changes_only_isolated_vite_config(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            config = root / "vite.config.ts"
-            config.write_text("export default { base: '/merp/' }\n", encoding="utf-8")
-            changed = apply_safe_build_repairs(directory, "frontend_public_base_mismatch")
-            self.assertEqual(changed, ["vite.config.ts"])
-            self.assertIn("base: '/'", config.read_text(encoding="utf-8"))
 
     def test_compose_port_uses_requested_multistage_target(self):
         dockerfile = (
