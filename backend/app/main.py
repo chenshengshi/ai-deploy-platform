@@ -50,7 +50,11 @@ from .deployment.gateway_services import (
     project_gateway_targets as _project_gateway_targets,
     runtime_service_gateway_routes as _runtime_service_gateway_routes,
 )
-from .deployment.gateway_routes import get_project_gateway_preview, router as gateway_routes_router
+from .deployment.gateway_routes import (
+    get_project_gateway_preview,
+    normalize_visit_path as _normalize_visit_path,
+    router as gateway_routes_router,
+)
 from .deployment.naming import project_directory
 from .node_management import (
     require_reachable_node,
@@ -548,105 +552,6 @@ def update_project_data_exposure(
     return {"ok": True, "items": _exposure_result(item, deployment, db)}
 
 
-
-
-def _normalize_visit_path(value: object) -> str:
-    """Normalize the optional page opened by the UI's visit action.
-
-    This is deliberately separate from gateway routing: it changes only the
-    browser destination and never participates in health checks or proxying.
-    """
-    visit_path = str(value or "").strip()
-    if not visit_path or visit_path == "/":
-        return ""
-    if len(visit_path) > 500 or "://" in visit_path or "\\" in visit_path or "\r" in visit_path or "\n" in visit_path:
-        raise HTTPException(400, "访问入口格式不正确")
-    if not visit_path.startswith("/"):
-        visit_path = f"/{visit_path}"
-    parsed = urlsplit(visit_path)
-    if parsed.scheme or parsed.netloc:
-        raise HTTPException(400, "访问入口只能填写站内路径")
-    return visit_path
-
-
-@app.put("/api/projects/{item_id}/gateway-policy")
-def update_project_gateway_policy(
-    item_id: str,
-    body: dict,
-    db: Session = Depends(get_db),
-    user: User = Depends(require(Role.admin, Role.deployer)),
-):
-    """Update routing-only gateway settings and apply them immediately.
-
-    Domain, ports and certificates deliberately remain owned by the access
-    configuration dialog. This keeps the runtime gateway control focused and
-    prevents a routing edit from accidentally replacing certificate material.
-    """
-    item = db.get(Project, item_id)
-    if not item:
-        raise HTTPException(404, "项目不存在")
-    mode = str(body.get("gateway_mode") or "auto")
-    if mode not in {"auto", "custom"}:
-        raise HTTPException(400, "网关模式不正确")
-    try:
-        timeout = int(body.get("proxy_read_timeout") or 300)
-        upload_mb = int(body.get("client_max_body_mb") or 50)
-    except (TypeError, ValueError):
-        raise HTTPException(400, "网关超时或上传大小格式不正确")
-    if not 1 <= timeout <= 3600 or not 1 <= upload_mb <= 2048:
-        raise HTTPException(400, "网关超时或上传大小超出允许范围")
-    visit_path = _normalize_visit_path(body.get("visit_path", item.visit_path or ""))
-
-    latest = db.scalar(select(Deployment).where(
-        Deployment.project_id == item_id,
-        Deployment.status == DeployStatus.success,
-        Deployment.host_port.is_not(None),
-    ).order_by(desc(Deployment.created_at)).limit(1))
-    node = db.get(Node, latest.node_id) if latest else None
-    groups = _runtime_service_gateway_routes(db, item, latest, node) if latest and node else []
-    services = {str(group.get("name") or "") for group in groups}
-    raw_routes = body.get("custom_routes") or []
-    if not isinstance(raw_routes, list) or len(raw_routes) > 20:
-        raise HTTPException(400, "自定义路由最多支持 20 条")
-    normalized_routes = []
-    for route in raw_routes:
-        path = str((route or {}).get("path") or "").strip()
-        service = str((route or {}).get("service") or "").strip()
-        if not re.fullmatch(r"/[A-Za-z0-9._~!$&'()*+,;=:@%/-]*", path):
-            raise HTTPException(400, f"路由路径不正确：{path or '空路径'}")
-        if service not in services:
-            raise HTTPException(400, f"目标服务不存在或未运行：{service or '未选择'}")
-        normalized_routes.append({"path": path, "service": service, "strip_prefix": bool((route or {}).get("strip_prefix", False))})
-    if mode == "custom" and not normalized_routes:
-        raise HTTPException(400, "自定义路由至少需要一条规则")
-
-    config = db.get(ProjectDomainConfig, item_id) or ProjectDomainConfig(project_id=item_id)
-    config.gateway_mode = mode
-    # Auto and custom are two independently persisted plans. Switching back to
-    # automatic routing must not erase a known-good manual fallback: operators
-    # can safely compare/test automatic detection and later return to the exact
-    # custom plan they saved before.
-    if mode == "custom":
-        config.custom_routes_json = json.dumps(normalized_routes, ensure_ascii=False)
-    config.proxy_read_timeout = timeout
-    config.client_max_body_mb = upload_mb
-    item.visit_path = visit_path
-    db.add(config)
-    db.flush()
-    if latest and node:
-        cert_text = decrypt(config.certificate_encrypted)
-        key_text = decrypt(config.private_key_encrypted)
-        latest.access_url = configure_platform_gateway(
-            db, latest, node, latest.host_port, item.domain,
-            http_port=config.http_port, https_enabled=config.https_enabled and bool(item.domain),
-            https_port=config.https_port, redirect_https=config.redirect_https,
-            certificate=cert_text, private_key=key_text,
-            upstreams=_existing_project_gateway_targets(db, item_id) or _project_gateway_targets(db, latest, node),
-            route_groups=groups or None, strategy=item.load_balance_strategy,
-        )
-    audit(db, user, "update_gateway_policy", "project", item_id, f"mode={mode}; routes={len(normalized_routes)}; timeout={timeout}; upload_mb={upload_mb}")
-    db.commit()
-    return get_project_gateway_preview(item_id, db, user)
 
 
 def _certificate_covers_domain(certificate_pem: str, domain: str) -> bool:
