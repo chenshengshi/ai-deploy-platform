@@ -42,6 +42,8 @@ from .deployment.logs import deployment_log_path
 from .deployment.log_rendering import compact_docker_pull_log
 from .deployment.lifecycle import is_verified_release
 from .deployer import configure_platform_gateway, deployment_compose_project_name, platform_gateway_node, start_deployment, stop_deployment, stop_project_data_services, verify_access
+from .deployment.gateway import reconcile_runtime_frontend_routes
+from .deployment.naming import project_directory
 from .node_management import (
     require_reachable_node,
     router as node_management_router,

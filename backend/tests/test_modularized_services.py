@@ -67,6 +67,15 @@ class DeploymentSourceContractTests(unittest.TestCase):
 
         self.assertIs(main._source_workspace_metadata, _source_workspace_metadata)
 
+    def test_main_runtime_views_keep_required_modular_helpers(self):
+        """Read-only gateway/data views must not fail after import cleanup."""
+        from app import main
+        from app.deployment.gateway import reconcile_runtime_frontend_routes
+        from app.deployment.naming import project_directory
+
+        self.assertIs(main.reconcile_runtime_frontend_routes, reconcile_runtime_frontend_routes)
+        self.assertIs(main.project_directory, project_directory)
+
     def test_launch_config_route_is_registered_once(self):
         routes = [
             (route.path, method)
