@@ -5,8 +5,8 @@
 ## 当前状态
 
 - 线上地址：`http://36.250.234.182:7080`
-- 当前已上线提交：`f9d7896 refactor: isolate managed data exposure routes`。
-- 后端回归：`115 passed, 3 subtests passed`。
+- 当前已上线提交：`f5d5903 refactor: share external integration preflight`。
+- 后端回归：`116 passed, 3 subtests passed`。
 - 现有业务项目和数据未清除；后续测试采用重新发布，不删除项目。
 
 ## 已完成拆分
@@ -18,6 +18,8 @@
 - 项目删除预览和资源清理：`project_data/deletion.py`。
 - 托管 MySQL/Redis 外部访问、端口池、白名单和 TCP 网关转发：`project_data/data_exposures.py`。
 - 发布删除预览和资源清理：`deployment/deletion.py`。
+- 发布计划、失败重试、外接服务发布前校验和恢复前检查：`deployment/plan_route.py`、`deployment/retry_route.py`、`deployment/external_preflight.py`、`deployment/recovery_route.py`。
+- 证书库查询与删除：`certificate_routes.py`。
 - 容器日志、文件浏览、上传下载和终端：`deployment/container_access.py`。
 - 镜像仓库、权限和版本保护：`deployment/registry.py`。
 - 启动配置与发布文件快照：`deployment/launch_config.py`。
@@ -53,9 +55,9 @@
 
 ## 后续收尾顺序
 
-1. 域名、证书与网关策略拆分。
-2. 发布停止、启动、重试、回滚和恢复分析拆分。
-3. 最终清理 `main.py` 未使用导入和旧兼容实现；保持它只负责应用装配与少量路由包装。
+1. 域名、证书写入与网关策略拆分。
+2. 发布停止、启动与回滚拆分。
+3. 最终清理 `main.py` 的旧兼容实现和未使用导入；保持它只负责应用装配与少量路由包装。
 
 ## 每批验收规则
 
