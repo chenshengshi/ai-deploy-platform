@@ -1,7 +1,7 @@
 import unittest
 from types import SimpleNamespace
 
-from app.chat.intents import fallback_action_from_message, fuzzy_project_match, is_confirmation
+from app.chat.intents import action_is_negated, fallback_action_from_message, fuzzy_project_match, is_confirmation
 
 
 class ChatIntentTests(unittest.TestCase):
@@ -19,6 +19,11 @@ class ChatIntentTests(unittest.TestCase):
     def test_confirmation_normalizes_punctuation(self):
         self.assertTrue(is_confirmation(" 确认部署！"))
         self.assertFalse(is_confirmation("先看看"))
+
+    def test_negated_lifecycle_words_cannot_authorize_action(self):
+        self.assertTrue(action_is_negated("不要删除项目和数据卷", "delete"))
+        self.assertTrue(action_is_negated("不要回滚或切换当前版本", "rollback"))
+        self.assertFalse(action_is_negated("请删除项目", "delete"))
 
 
 if __name__ == "__main__":

@@ -26,7 +26,7 @@ from ..project_data.sql_safety import extract_direct_sql, is_high_risk_sql, sql_
 from ..schemas import ChatIn, ChatOut
 from .diagnostics import deployment_from_message_url, diagnose_blank_frontend
 from .external_services import extract_external_mysql_config
-from .intents import explicit_project_match, fallback_action_from_message, fuzzy_project_match, is_confirmation, normalize_message
+from .intents import action_is_negated, explicit_project_match, fallback_action_from_message, fuzzy_project_match, is_confirmation, normalize_message
 from .responses import format_failure_diagnosis
 from .sessions import chat_session_for_user
 from .status_queries import asks_active_deployment_summary
@@ -238,10 +238,11 @@ def chat_service(
             action="source_repair_required", project_id=target.id, intent=None,
         )
     delete_intent_id = body.intent.split(":", 1)[1] if body.intent and body.intent.startswith("delete:") else None
+    delete_is_negated = action_is_negated(body.message, "delete")
     wants_delete = (
-        decision.get("action") == "delete_project"
+        (decision.get("action") == "delete_project" and not delete_is_negated)
         or delete_intent_id is not None
-        or any(phrase in normalized for phrase in ("删除项目", "删掉项目", "移除项目", "删除这个项目", "删掉这个项目"))
+        or (not delete_is_negated and any(phrase in normalized for phrase in ("删除项目", "删掉项目", "移除项目", "删除这个项目", "删掉这个项目")))
     )
     if wants_delete:
         target = db.get(Project, delete_intent_id or project_id) if (delete_intent_id or project_id) else None
@@ -514,7 +515,11 @@ def chat_service(
             node_id=target_deployment.node_id, intent=f"stop:{target_deployment.id}",
         )
     rollback_deployment_id = body.intent.split(":", 1)[1] if body.intent and body.intent.startswith("rollback:") else None
-    wants_rollback = decision.get("action") == "rollback" or any(word in body.message for word in ("回滚", "上个版本", "上一版本", "历史版本", "恢复版本"))
+    rollback_is_negated = action_is_negated(body.message, "rollback")
+    wants_rollback = (
+        (decision.get("action") == "rollback" and not rollback_is_negated)
+        or (not rollback_is_negated and any(word in body.message for word in ("回滚", "上个版本", "上一版本", "历史版本", "恢复版本")))
+    )
     if rollback_deployment_id and confirmed:
         target_deployment = db.get(Deployment, rollback_deployment_id)
         if not target_deployment or (project_id and target_deployment.project_id != project_id):

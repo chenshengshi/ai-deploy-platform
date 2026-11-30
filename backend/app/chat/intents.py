@@ -30,6 +30,24 @@ def normalize_message(message: str) -> str:
     return re.sub(r"[\s，。！!？?]", "", str(message or ""))
 
 
+def action_is_negated(message: str, action: str) -> bool:
+    """Detect a user explicitly ruling out a destructive/lifecycle action.
+
+    Model output is advisory.  A phrase such as ``不要删除项目`` must never
+    become a deletion confirmation merely because it contains the word
+    "删除".  Keep this narrow and deterministic: it is a safety gate, not an
+    intent classifier.
+    """
+    compact = normalize_message(message).lower()
+    terms = {
+        "delete": ("删除", "删掉", "移除"),
+        "rollback": ("回滚", "恢复版本", "切换版本"),
+        "stop": ("停止", "暂停", "中止", "取消部署"),
+        "restart": ("重启",),
+    }.get(action, ())
+    return any(re.search(rf"(?:不要|别|请勿|禁止|不必|无需|不能).{{0,8}}{re.escape(term)}", compact) for term in terms)
+
+
 def fallback_action_from_message(message: str) -> str:
     """Return a confirmation-gated action when the configured AI is down."""
     compact = re.sub(r"[\s，。！!？?、]", "", str(message or "").lower())
