@@ -42,12 +42,11 @@ from .deployment.logs import deployment_log_path
 from .deployment.log_rendering import compact_docker_pull_log
 from .deployment.lifecycle import is_verified_release
 from .deployer import configure_platform_gateway, deployment_compose_project_name, platform_gateway_node, start_deployment, stop_deployment, stop_project_data_services, verify_access
-from .experience import prepare_new_experience
 from .node_management import (
     require_reachable_node,
     router as node_management_router,
 )
-from .models import AuditLog, CertificateStore, DeployStatus, Deployment, DeploymentExperience, DeploymentPortReservation, DeploymentSettings, Node, Project, ProjectAccess, ProjectDomainConfig, ProjectReplica, Role, SourceType, User
+from .models import AuditLog, CertificateStore, DeployStatus, Deployment, DeploymentPortReservation, DeploymentSettings, Node, Project, ProjectAccess, ProjectDomainConfig, ProjectReplica, Role, SourceType, User
 from .runtime_cache import invalidate_runtime_cache
 from .deployment.runtime_snapshot import runtime_snapshot
 from .deployment.settings import get_deployment_settings
@@ -61,7 +60,7 @@ from .deployment.launch_config import deployment_launch_config_service
 from .deployment.container_access import _container_access, router as container_access_router
 from .deployment.registry import router as registry_router
 from .deployment.deletion import router as deployment_deletion_router
-from .project_data.integration_analysis import analyze_project_integrations_service, _source_workspace_metadata
+from .project_data.integration_analysis import analyze_project_integrations_service, remember_analysis_outcome, _source_workspace_metadata
 from .project_data.database_operations import (
     _execute_project_data_change,
     _query_project_database,
@@ -520,50 +519,6 @@ def update_project_data_exposure(
 @app.post("/api/projects/{item_id}/integration-analysis")
 def analyze_project_integrations(item_id: str, db: Session = Depends(get_db), user: User = Depends(require(Role.admin, Role.deployer))):
     return analyze_project_integrations_service(item_id, db, user)
-
-
-def remember_analysis_outcome(db: Session, error: str, repaired: bool) -> None:
-    """Persist sanitized analysis/preflight failures and verified recoveries."""
-    normalized = (error or "").lower()
-    normalized = re.sub(r"\x1b\[[0-9;?]*[a-zA-Z]", " ", normalized)
-    normalized = re.sub(r"https?://\S+", "<url>", normalized)
-    normalized = re.sub(r"\b(?:\d{1,3}\.){3}\d{1,3}\b", "<ip>", normalized)
-    normalized = re.sub(r"\b[0-9a-f]{12,}\b", "<id>", normalized)
-    normalized = re.sub(r"\b\d+\b", "<n>", normalized)
-    normalized = re.sub(r"(?i)(password|token|secret|api[_-]?key)\s*[=:]\s*\S+", r"\1=<redacted>", normalized)
-    normalized = re.sub(r"\s+", " ", normalized).strip()[-4000:]
-    if not normalized:
-        return
-    if "没有生成 dockerfile" in normalized:
-        category, fingerprint = "analysis_incomplete_dockerfile", "AI selected Dockerfile but omitted its content"
-    elif "could not resolve" in normalized or "module not found" in normalized:
-        category, fingerprint = "source_missing_file", normalized[-700:]
-    elif "lockfile" in normalized:
-        category, fingerprint = "analysis_lockfile", normalized[-700:]
-    elif "timeout" in normalized or "timed out" in normalized:
-        category, fingerprint = "analysis_timeout", normalized[-700:]
-    else:
-        category, fingerprint = "analysis_preflight", normalized[-700:]
-    signature = hashlib.sha256((category + "|" + fingerprint).encode()).hexdigest()
-    row = db.scalar(select(DeploymentExperience).where(DeploymentExperience.signature == signature))
-    if not row:
-        row = DeploymentExperience(signature=signature, category=category, error_sample=normalized[-1200:])
-        db.add(row)
-    else:
-        row.occurrences = (row.occurrences or 0) + 1
-    if repaired:
-        row.successful_repairs = (row.successful_repairs or 0) + 1
-        row.verified = True
-        row.last_verified_at = datetime.now(timezone.utc)
-        row.repair_summary = json.dumps({
-            "outcome": "verified_success",
-            "stage": "source_analysis_preflight",
-            "experience": "同类分析错误已通过受控回退或修复完成真实预演，后续优先复用并重新验证",
-        }, ensure_ascii=False)
-    else:
-        row.failed_repairs = (row.failed_repairs or 0) + 1
-    prepare_new_experience(row)
-    db.flush()
 
 
 def run_project_integration_analysis(item_id: str, user_id: str) -> None:

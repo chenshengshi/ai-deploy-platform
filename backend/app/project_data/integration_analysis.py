@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import json
+import hashlib
 import re
 import shutil
 from datetime import datetime, timezone
 from pathlib import Path
 
 from fastapi import HTTPException
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..ai import analyze_project_deployment
@@ -18,7 +20,47 @@ from ..deployment.ai_plan import _complete_source_compose
 from ..deployment.analysis_preflight import preflight_ai_deployment_plan
 from ..deployment.settings import get_deployment_settings
 from ..deployment.source_staging import stage_source
-from ..models import Project, SourceType, User
+from ..models import DeploymentExperience, Project, SourceType, User
+
+
+def remember_analysis_outcome(db: Session, error: str, repaired: bool) -> None:
+    """Persist sanitized analysis/preflight failures and verified recoveries."""
+    normalized = (error or "").lower()
+    normalized = re.sub(r"\x1b\[[0-9;?]*[a-zA-Z]", " ", normalized)
+    normalized = re.sub(r"https?://\S+", "<url>", normalized)
+    normalized = re.sub(r"\b(?:\d{1,3}\.){3}\d{1,3}\b", "<ip>", normalized)
+    normalized = re.sub(r"\b[0-9a-f]{12,}\b", "<id>", normalized)
+    normalized = re.sub(r"\b\d+\b", "<n>", normalized)
+    normalized = re.sub(r"(?i)(password|token|secret|api[_-]?key)\s*[=:]\s*\S+", r"\1=<redacted>", normalized)
+    normalized = re.sub(r"\s+", " ", normalized).strip()[-4000:]
+    if not normalized:
+        return
+    if "没有生成 dockerfile" in normalized:
+        category, fingerprint = "analysis_incomplete_dockerfile", "AI selected Dockerfile but omitted its content"
+    elif "could not resolve" in normalized or "module not found" in normalized:
+        category, fingerprint = "source_missing_file", normalized[-700:]
+    elif "lockfile" in normalized:
+        category, fingerprint = "analysis_lockfile", normalized[-700:]
+    elif "timeout" in normalized or "timed out" in normalized:
+        category, fingerprint = "analysis_timeout", normalized[-700:]
+    else:
+        category, fingerprint = "analysis_preflight", normalized[-700:]
+    signature = hashlib.sha256((category + "|" + fingerprint).encode()).hexdigest()
+    row = db.scalar(select(DeploymentExperience).where(DeploymentExperience.signature == signature))
+    if not row:
+        row = DeploymentExperience(signature=signature, category=category, error_sample=normalized[-1200:])
+        db.add(row)
+    else:
+        row.occurrences = (row.occurrences or 0) + 1
+    if repaired:
+        row.successful_repairs = (row.successful_repairs or 0) + 1
+        row.verified = True
+        row.last_verified_at = datetime.now(timezone.utc)
+        row.repair_summary = json.dumps({"outcome": "verified_success", "stage": "source_analysis_preflight", "experience": "同类分析错误已通过受控回退或修复完成真实预演，后续优先复用并重新验证"}, ensure_ascii=False)
+    else:
+        row.failed_repairs = (row.failed_repairs or 0) + 1
+    prepare_new_experience(row)
+    db.flush()
 from ..source_inspection import detect_frontend_api_routes
 
 def _source_workspace_metadata(item: Project) -> tuple[str | None, str | None]:

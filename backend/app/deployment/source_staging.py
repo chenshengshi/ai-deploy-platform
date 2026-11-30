@@ -151,6 +151,12 @@ def stage_source(project: Project, db, workspace_key: str | None = None) -> tupl
         os.environ.update(env)
     key_path = locals().get("key_path")
     try:
+        # Git clone/fetch can take minutes.  All database-backed information
+        # needed below has already been copied into local variables, so close
+        # the read transaction before network I/O.  Holding it here can lock a
+        # project row while the analysis worker later persists progress.
+        db.expunge(project)
+        db.rollback()
         with source_cache_guard(project.id, workspace_root):
             # Keep a shallow cache, but make the selected remote branch the
             # sole source of truth. The platform never commits or merges user
