@@ -59,7 +59,7 @@ def _ensure_running_data_aliases(ssh: SSHNode, data_project: str, aliases: dict[
     )
     updated: list[str] = []
     for row in rows.splitlines():
-        item_id, _, image, service, network_data = row.split("|", 3) if row.count("|") >= 3 else ("", "", "", "", "")
+        item_id, image, service, _network_data = row.split("|", 3) if row.count("|") >= 3 else ("", "", "", "")
         family = _service_family(service, image)
         wanted = aliases.get(family) or set()
         if not item_id or not wanted:
