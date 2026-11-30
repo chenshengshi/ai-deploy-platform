@@ -26,7 +26,7 @@ from .managed_credentials import managed_credentials_service
 router = APIRouter()
 
 
-def _compose_service_for_data_type(documents: list[dict], service: str) -> str | None:
+def _compose_service_for_data_type(documents: list[dict], service: str, preferred_host: str = "") -> str | None:
     """Resolve a logical MySQL/Redis credential to its actual Compose service.
 
     Projects often name a MySQL service ``db`` or ``database`` instead of
@@ -35,7 +35,12 @@ def _compose_service_for_data_type(documents: list[dict], service: str) -> str |
     neither an image nor a build definition.
     """
     service = str(service or "").lower()
+    # The application's own connection value is the strongest evidence.  It
+    # commonly uses names such as db, arm or brm while the actual image still
+    # happens to be MySQL/Redis.  Keep just the Compose hostname, not a URL.
+    preferred_host = re.sub(r"^.*://", "", str(preferred_host or "").strip()).split("/")[0].split(":")[0].lower()
     matches = ("mysql", "mariadb") if service == "mysql" else ("redis",)
+    preferred = []
     direct = []
     detected = []
     for document in documents:
@@ -44,12 +49,16 @@ def _compose_service_for_data_type(documents: list[dict], service: str) -> str |
                 continue
             normalized = str(name).lower()
             evidence = normalized + " " + json.dumps(definition, ensure_ascii=False).lower()
-            if normalized == service:
+            if preferred_host and normalized == preferred_host:
+                preferred.append(str(name))
+            elif normalized == service:
                 direct.append(str(name))
             elif any(token in evidence for token in matches):
                 detected.append(str(name))
     # A matching canonical service is the clearest ownership signal.  If it
     # does not exist, accept a single objectively matching service such as db.
+    if preferred:
+        return preferred[0]
     if direct:
         return direct[0]
     unique = list(dict.fromkeys(detected))
@@ -164,7 +173,8 @@ def _next_internal_data_port(db: Session, node: Node, requested: int | None = No
 
 
 def _apply_data_exposure(item: Project, deployment: Deployment, node: Node, configs: dict[str, dict],
-                         changed_service: str, old_config: dict, gateway: Node | None) -> None:
+                         changed_service: str, old_config: dict, gateway: Node | None,
+                         credential_hosts: dict[str, str] | None = None) -> None:
     release_dir = f"{node.work_dir.rstrip('/')}/{project_directory(item)}/{deployment.release}"
     legacy_dir = f"{node.work_dir.rstrip('/')}/{item.name}/{deployment.release}"
     compose_names = [".yunzhou.ai.compose.yml", ".yunzhou.compose.yml", "docker-compose.yml", "docker-compose.yaml", "compose.yml", "compose.yaml"]
@@ -201,10 +211,12 @@ def _apply_data_exposure(item: Project, deployment: Deployment, node: Node, conf
             if name in target_ports and isinstance(cfg, dict) and cfg.get("enabled") and cfg.get("host_port")
         }
         runtime_services = {
-            name: _compose_service_for_data_type(documents, name)
+            name: _compose_service_for_data_type(documents, name, (credential_hosts or {}).get(name, ""))
             for name in enabled
         }
-        changed_runtime_service = _compose_service_for_data_type(documents, changed_service)
+        changed_runtime_service = _compose_service_for_data_type(
+            documents, changed_service, (credential_hosts or {}).get(changed_service, ""),
+        )
         unresolved = [name.upper() for name, actual_name in runtime_services.items() if not actual_name]
         if unresolved:
             raise HTTPException(409, "当前运行版本未识别到 " + "、".join(unresolved) + " 容器，无法开放外部访问")
@@ -303,7 +315,11 @@ def update_project_data_exposure(item_id: str, service: str, body: dict, db: Ses
         configs[service] = {"enabled": True, "host_port": host_port, "target_port": target_port, "allow_cidrs": cidrs, "mode": mode, "updated_at": datetime.now(timezone.utc).isoformat(), "node_id": node.id}
     else:
         configs[service] = {"enabled": False, "host_port": old_config.get("host_port"), "target_port": old_config.get("target_port"), "allow_cidrs": old_config.get("allow_cidrs") or cidrs, "mode": mode, "updated_at": datetime.now(timezone.utc).isoformat(), "node_id": node.id}
-    _apply_data_exposure(item, deployment, node, configs, service, old_config, gateway)
+    credential_hosts = {
+        str(row.get("service") or "").lower(): str(row.get("host") or "")
+        for row in credentials if row.get("service")
+    }
+    _apply_data_exposure(item, deployment, node, configs, service, old_config, gateway, credential_hosts)
     item.data_exposure_json = json.dumps(configs, ensure_ascii=False)
     audit(db, user, "update_data_exposure", "project", item.id, f"service={service}; enabled={enabled}; public_port={host_port or ''}; target_port={target_port or ''}; cidrs={','.join(cidrs)}")
     db.commit()
