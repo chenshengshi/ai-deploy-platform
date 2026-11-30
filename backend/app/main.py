@@ -564,7 +564,6 @@ def _certificate_covers_domain(certificate_pem: str, domain: str) -> bool:
     return any(domain == name.lower() or (name.startswith("*.") and domain.endswith(name[1:].lower()) and domain.count(".") == name.count(".")) for name in names)
 
 
-@app.post("/api/projects/{item_id}/domain-config")
 async def save_project_domain_config(
     item_id: str,
     domain: str = Form(default=""),
