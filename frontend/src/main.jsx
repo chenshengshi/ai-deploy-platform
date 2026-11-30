@@ -8697,8 +8697,24 @@ function OpenApiTokenSettings({ notify }) {
   useEffect(load, []);
   const body = () => ({ name: form.name.trim(), expires_in_days: form.expires === "never" ? null : 365 });
   const copy = async (value) => {
-    try { await navigator.clipboard.writeText(value); notify("已复制 Token，请立即保存到应用工坊服务器"); }
-    catch { notify("复制失败，请手动复制", "error"); }
+    try {
+      if (!navigator.clipboard?.writeText) throw new Error("浏览器未提供安全剪贴板");
+      await navigator.clipboard.writeText(value);
+      notify("已复制 Token，请立即保存到应用工坊服务器");
+    } catch {
+      // HTTP pages and a few enterprise browsers deny navigator.clipboard.
+      // Keep a local selection fallback so copying does not depend on HTTPS.
+      const field = document.createElement("textarea");
+      field.value = value;
+      field.setAttribute("readonly", "");
+      field.style.cssText = "position:fixed;opacity:0;pointer-events:none";
+      document.body.appendChild(field);
+      field.select();
+      const copied = document.execCommand("copy");
+      field.remove();
+      if (copied) notify("已复制 Token，请立即保存到应用工坊服务器");
+      else notify("请点击 Token 输入框后按 Ctrl+C 复制", "error");
+    }
   };
   const create = async () => {
     if (!form.name.trim()) return notify("请填写 Token 名称", "error");
@@ -8746,7 +8762,7 @@ function OpenApiTokenSettings({ notify }) {
     </Modal>}
     {secret && <Modal title="请立即保存 Token" onClose={() => setSecret(null)}>
       <p className="modal-copy">这是唯一一次显示完整 Token。请将它保存到应用工坊服务器的环境变量中；关闭后云舟也无法再次查看。</p>
-      <div className="secret-value"><code>{secret.token}</code><button onClick={() => copy(secret.token)}><Copy /> 复制</button></div>
+      <div className="secret-value"><input readOnly value={secret.token} onFocus={(event) => event.currentTarget.select()} aria-label="完整 Token" /><button onClick={() => copy(secret.token)}><Copy /> 复制</button></div>
       <div className="modal-actions"><button className="primary" onClick={() => setSecret(null)}>我已保存</button></div>
     </Modal>}
   </>;
