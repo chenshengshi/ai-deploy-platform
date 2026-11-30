@@ -83,6 +83,7 @@ from .project_data.deletion import router as project_deletion_router
 from .project_data.managed_credentials import managed_credentials_service, router as managed_credentials_router
 from .project_data.data_exposures import router as data_exposures_router
 from .project_data.resource_routes import router as resource_routes_router
+from .project_data.update_routes import router as project_update_routes_router
 from .project_setup import router as project_setup_router
 from .project_runtime_config import router as project_runtime_config_router
 from .system_settings.ai import router as ai_settings_router
@@ -128,6 +129,7 @@ app.include_router(project_deletion_router)
 app.include_router(managed_credentials_router)
 app.include_router(data_exposures_router)
 app.include_router(resource_routes_router)
+app.include_router(project_update_routes_router)
 app.include_router(deployment_deletion_router)
 app.include_router(release_routes_router)
 app.include_router(inspection_routes_router)
@@ -1170,102 +1172,6 @@ async def save_project_domain_config(
     audit(db, user, "configure_domain", "project", item_id, f"domain={domain}; http={http_port}; https={https_enabled}:{https_port}; redirect={redirect_https}")
     db.commit()
     return get_project_domain_config(item_id, db, user)
-
-
-@app.patch("/api/projects/{item_id}", response_model=ProjectOut)
-def update_project(item_id: str, body: ProjectUpdate, db: Session = Depends(get_db), user: User = Depends(require(Role.admin, Role.deployer))):
-    item = db.get(Project, item_id)
-    if not item:
-        raise HTTPException(404, "项目不存在")
-    old_name, old_domain, old_container_port, old_host_port = item.name, item.domain, item.container_port, item.host_port
-    if body.name is not None:
-        item.name = body.name.strip()
-        if not item.name:
-            raise HTTPException(400, "项目名称不能为空")
-    if body.domain is not None:
-        domain = body.domain.strip().lower()
-        if domain and not re.fullmatch(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}", domain):
-            raise HTTPException(400, "域名格式不正确")
-        if domain:
-            config = db.get(ProjectDomainConfig, item_id)
-            defaults = get_deployment_settings(db)
-            db.execute(text("SELECT pg_advisory_xact_lock(hashtext('domain-config-listeners'))"))
-            _ensure_domain_ports_available(
-                db,
-                item_id,
-                domain,
-                config.http_port if config else defaults.default_domain_http_port,
-                config.https_enabled if config else False,
-                config.https_port if config else defaults.default_domain_https_port,
-            )
-        item.domain = domain or None
-    fields_set = body.model_fields_set
-    if "container_port" in fields_set:
-        item.container_port = body.container_port
-    if "host_port" in fields_set:
-        item.host_port = body.host_port
-    if "load_balance_enabled" in fields_set:
-        item.load_balance_enabled = bool(body.load_balance_enabled)
-    if "replica_count" in fields_set and body.replica_count is not None:
-        item.replica_count = body.replica_count
-    if "load_balance_strategy" in fields_set and body.load_balance_strategy is not None:
-        item.load_balance_strategy = body.load_balance_strategy
-    if "deployment_mode" in fields_set and body.deployment_mode is not None:
-        item.deployment_mode = body.deployment_mode
-    if "release_strategy" in fields_set and body.release_strategy is not None:
-        item.release_strategy = body.release_strategy
-    if "image_retention_count" in fields_set and body.image_retention_count is not None:
-        item.image_retention_count = body.image_retention_count
-    if "git_url" in fields_set:
-        item.git_url = body.git_url.strip() if body.git_url else None
-    if "git_branch" in fields_set and body.git_branch:
-        item.git_branch = body.git_branch.strip()
-    if "git_credential_id" in fields_set:
-        _credential_for_user(db, user, body.git_credential_id)
-        item.git_credential_id = body.git_credential_id
-    if "git_repositories" in fields_set and body.git_repositories is not None:
-        for repository in body.git_repositories:
-            _credential_for_user(db, user, repository.credential_id)
-        item.git_repositories_json = json.dumps(
-            [row.model_dump() for row in body.git_repositories], ensure_ascii=False,
-        )
-    db.flush()
-    if body.domain is not None and item.domain != old_domain:
-        deployment = db.scalar(select(Deployment).where(Deployment.project_id == item.id, Deployment.status == DeployStatus.success, Deployment.host_port.is_not(None)).order_by(desc(Deployment.created_at)).limit(1))
-        if deployment:
-            node = db.get(Node, deployment.node_id)
-            domain_config = db.get(ProjectDomainConfig, item.id)
-            route_groups = _runtime_service_gateway_routes(db, item, deployment, node) if node else []
-            deployment.access_url = configure_platform_gateway(
-                db, deployment, node, deployment.host_port, item.domain,
-                http_port=domain_config.http_port if domain_config else 80,
-                https_enabled=domain_config.https_enabled if domain_config else False,
-                https_port=domain_config.https_port if domain_config else 443,
-                redirect_https=domain_config.redirect_https if domain_config else True,
-                certificate=decrypt(domain_config.certificate_encrypted) if domain_config else None,
-                private_key=decrypt(domain_config.private_key_encrypted) if domain_config else None,
-                upstreams=_project_gateway_targets(db, deployment, node),
-                route_groups=route_groups or None, strategy=item.load_balance_strategy,
-            )
-    audit(db, user, "update_project", "project", item.id, f"name:{old_name}->{item.name}; domain:{old_domain}->{item.domain}; container_port:{old_container_port}->{item.container_port}; host_port:{old_host_port}->{item.host_port}")
-    db.commit()
-    db.refresh(item)
-    return item
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 
