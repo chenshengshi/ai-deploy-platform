@@ -59,10 +59,10 @@ def apply_node_docker_proxy(node: Node, db: Session, enabled: bool, restart: boo
     with SSHNode(node) as ssh:
         if enabled:
             content = (
-                "[Service]\\n"
-                f'Environment="HTTP_PROXY={systemd_value(http_proxy or https_proxy)}"\\n'
-                f'Environment="HTTPS_PROXY={systemd_value(https_proxy or http_proxy)}"\\n'
-                f'Environment="NO_PROXY={systemd_value(no_proxy)}"\\n'
+                "[Service]\n"
+                f'Environment="HTTP_PROXY={systemd_value(http_proxy or https_proxy)}"\n'
+                f'Environment="HTTPS_PROXY={systemd_value(https_proxy or http_proxy)}"\n'
+                f'Environment="NO_PROXY={systemd_value(no_proxy)}"\n'
             )
             prepare = (
                 "install -d -m 0755 /etc/systemd/system/docker.service.d && "
