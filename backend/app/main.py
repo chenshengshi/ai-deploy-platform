@@ -94,6 +94,7 @@ from .project_data.database_operations import (
     _query_project_database,
 )
 from .project_data.deletion import router as project_deletion_router
+from .project_data.managed_credentials import managed_credentials_service, router as managed_credentials_router
 from .project_setup import (
     env_map as _env_map,
     normalized_uploaded_source_root as _normalized_uploaded_source_root,
@@ -152,6 +153,7 @@ app.include_router(backup_router)
 app.include_router(container_access_router)
 app.include_router(registry_router)
 app.include_router(project_deletion_router)
+app.include_router(managed_credentials_router)
 app.include_router(deployment_deletion_router)
 app.include_router(chat_routes_router)
 app.include_router(ai_settings_router)
@@ -243,75 +245,6 @@ async def enforce_project_ownership(request: Request, call_next):
 @app.get("/api/health")
 def health():
     return {"status": "ok", "name": settings.app_name}
-
-
-@app.get("/api/projects/{item_id}/managed-credentials")
-def get_project_managed_credentials(
-    item_id: str,
-    db: Session = Depends(get_db),
-    user: User = Depends(require(Role.admin, Role.deployer)),
-):
-    """Return only credentials generated and owned by this platform.
-
-    External database and Redis settings are deliberately excluded, so this
-    endpoint can never become a general secret dump for user-supplied systems.
-    """
-    item = db.get(Project, item_id)
-    if not item:
-        raise HTTPException(404, "项目不存在")
-    user_values = _env_map(decrypt(item.env_text_encrypted) or "")
-    managed = _env_map(item.managed_env_text or "")
-    rows = []
-    if user_values.get("YUNZHOU_REDIS_MODE", "managed").lower() != "external" and managed.get("YUNZHOU_REDIS_PASSWORD"):
-        rows.append({
-            "service": "redis", "label": "Redis", "scope": "项目内部网络",
-            "host": managed.get("YUNZHOU_REDIS_HOST", "redis"),
-            "port": managed.get("YUNZHOU_REDIS_PORT", "6379"),
-            "database": managed.get("YUNZHOU_REDIS_DATABASE", "0"),
-            "username": "", "password": managed["YUNZHOU_REDIS_PASSWORD"],
-        })
-    # Older AI-generated Compose plans used project-specific names such as
-    # CRM_DB_PASSWORD before the platform introduced the canonical
-    # YUNZHOU_MYSQL_* keys.  They are still platform-owned credentials and
-    # must remain visible/copyable.  External credentials are never included.
-    mysql_password = managed.get("YUNZHOU_MYSQL_PASSWORD", "")
-    if not mysql_password:
-        mysql_password = next((
-            value for key, value in managed.items()
-            if re.search(r"(?:^|_)DB_PASSWORD$", key, re.I) and "ROOT" not in key.upper()
-        ), "")
-    mysql_url = next((
-        values.get(key, "") for values in (managed, user_values)
-        for key in ("SPRING_DATASOURCE_URL", "DATABASE_URL", "JDBC_URL")
-        if values.get(key)
-    ), "")
-    mysql_url_match = re.search(r"(?i)(?:jdbc:)?mysql://([^/:?]+)(?::(\d+))?/([^?\s]+)", mysql_url)
-    mysql_database = managed.get("YUNZHOU_MYSQL_DATABASE", "")
-    mysql_username = managed.get("YUNZHOU_MYSQL_USERNAME", "")
-    if mysql_url_match:
-        mysql_database = mysql_database or mysql_url_match.group(3)
-    if not mysql_username:
-        mysql_username = next((
-            values.get(key, "") for values in (managed, user_values)
-            for key in ("SPRING_DATASOURCE_USERNAME", "MYSQL_USER", "DB_USERNAME", "DB_USER")
-            if values.get(key)
-        ), "")
-    # Platform-generated MySQL stacks use a dedicated application account
-    # whose name matches the generated database when no explicit username was
-    # persisted by a legacy plan.
-    mysql_username = mysql_username or mysql_database
-    if user_values.get("YUNZHOU_MYSQL_MODE", "managed").lower() != "external" and mysql_password:
-        rows.append({
-            "service": "mysql", "label": "MySQL", "scope": "项目内部网络",
-            "host": managed.get("YUNZHOU_MYSQL_HOST") or (mysql_url_match.group(1) if mysql_url_match else "mysql"),
-            "port": managed.get("YUNZHOU_MYSQL_PORT") or (mysql_url_match.group(2) if mysql_url_match else None) or "3306",
-            "database": mysql_database,
-            "username": mysql_username,
-            "password": mysql_password,
-        })
-    audit(db, user, "view_managed_credentials", "project", item_id, f"services={','.join(row['service'] for row in rows)}")
-    db.commit()
-    return {"items": rows, "managed_only": True}
 
 
 def _project_data_exposures(item: Project) -> dict[str, dict]:
@@ -580,7 +513,7 @@ def update_project_data_exposure(
         raise HTTPException(409, "线上服务器不存在")
     # Only platform-created services can be exposed. External databases must
     # be managed at their original server instead of through this platform.
-    credentials = get_project_managed_credentials(item.id, db, user)["items"]
+    credentials = managed_credentials_service(item.id, db, user)["items"]
     if service not in {row["service"] for row in credentials}:
         raise HTTPException(409, f"{service.upper()} 不是平台为该项目创建的服务，不能在这里开放端口")
     enabled = bool(body.get("enabled"))
