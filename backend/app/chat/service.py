@@ -230,34 +230,12 @@ def chat_service(
     if repair_frontend_deployment_id and confirmed:
         source_deployment = db.get(Deployment, repair_frontend_deployment_id)
         target = db.get(Project, source_deployment.project_id) if source_deployment else None
-        target_node = db.get(Node, source_deployment.node_id) if source_deployment else None
-        if not source_deployment or not target or not target_node or not _user_can_access_project(db, user, target.id):
+        if not source_deployment or not target or not _user_can_access_project(db, user, target.id):
             raise HTTPException(409, "待修复的项目版本已经变化，请重新诊断")
-        active = db.scalar(select(Deployment).where(
-            Deployment.project_id == target.id,
-            Deployment.node_id == target_node.id,
-            Deployment.status.in_([DeployStatus.queued, DeployStatus.running]),
-        ).order_by(Deployment.created_at.desc()))
-        if active:
-            return respond(
-                f"“{target.name}”已有进行中的发布任务，平台不会重复创建。",
-                deployment_id=active.id, action="existing_deployment",
-                project_id=target.id, node_id=target_node.id, intent=None,
-            )
-        plan = make_deployment_plan(target, target_node, db, allocate_port=True)
-        item = Deployment(
-            project_id=target.id, node_id=target_node.id, requested_by=user.id,
-            status=DeployStatus.queued, trigger="ai_autofix_1", host_port=plan["host_port"],
-            log_text=plan_log(plan) + "[修复问题] frontend_public_base_mismatch：前端静态资源基础路径与平台根路径不一致\n",
-        )
-        db.add(item)
-        db.flush()
-        audit(db, user, "ai_repair_and_deploy", "deployment", item.id, "frontend_public_base_mismatch")
-        db.commit()
         return respond(
-            f"已开始修复“{target.name}”的项目工作区并重新发布；验证成功后会保留本次修改记录。",
-            deployment_id=item.id, action="repair_deploy", project_id=target.id,
-            node_id=target_node.id, intent=None,
+            f"平台不会修改“{target.name}”的源码。请根据诊断在原仓库修正前端基础路径，"
+            "提交后点击“拉取最新代码”并重新发布；平台会重新分析和验证。",
+            action="source_repair_required", project_id=target.id, intent=None,
         )
     delete_intent_id = body.intent.split(":", 1)[1] if body.intent and body.intent.startswith("delete:") else None
     wants_delete = (

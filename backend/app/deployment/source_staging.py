@@ -18,7 +18,6 @@ from ..proxy import get_proxy_config, proxy_with_auth
 from .architecture import has_project_marker as _has_project_marker
 from .source_cache import source_cache_guard
 from .source_paths import discover_source_root, git_source_location
-from .workspace import WORKSPACE_BRANCH
 
 
 def stage_source(project: Project, db, workspace_key: str | None = None) -> tuple[str, str, str | None, str]:
@@ -153,9 +152,9 @@ def stage_source(project: Project, db, workspace_key: str | None = None) -> tupl
     key_path = locals().get("key_path")
     try:
         with source_cache_guard(project.id, workspace_root):
-            # Keep one shallow persistent project workspace. Verified AI
-            # repairs are committed to WORKSPACE_BRANCH; fresh remote changes
-            # are rebased underneath those commits before each build.
+            # Keep a shallow cache, but make the selected remote branch the
+            # sole source of truth. The platform never commits or merges user
+            # source code, so a fresh pull cannot conflict with an AI change.
             checkout = workspace_root / "source-cache"
             shallow_marker = checkout / ".git" / "shallow"
             if checkout.exists() and not shallow_marker.exists():
@@ -167,7 +166,7 @@ def stage_source(project: Project, db, workspace_key: str | None = None) -> tupl
                 )
                 fetch_branch = branch or repo.active_branch.name
                 repo.git.config("yunzhou.remoteBranch", fetch_branch)
-                repo.git.checkout("-B", WORKSPACE_BRANCH)
+                repo.git.checkout("-B", fetch_branch, f"origin/{fetch_branch}")
                 repo.remote("origin").set_url(safe_url)
             else:
                 repo = Repo(str(checkout))
@@ -179,24 +178,15 @@ def stage_source(project: Project, db, workspace_key: str | None = None) -> tupl
                     except Exception:
                         saved_branch = ""
                     current_branch = repo.active_branch.name
-                    fetch_branch = branch or saved_branch or (current_branch if current_branch != WORKSPACE_BRANCH else "main")
+                    fetch_branch = branch or saved_branch or current_branch or "main"
                     repo.git.config("yunzhou.remoteBranch", fetch_branch)
                     origin.fetch(
                         refspec=f"+refs/heads/{fetch_branch}:refs/remotes/origin/{fetch_branch}",
                         depth=50,
                         prune=True,
                     )
-                    if WORKSPACE_BRANCH in {head.name for head in repo.heads}:
-                        repo.git.checkout(WORKSPACE_BRANCH)
-                        try:
-                            repo.git.rebase(f"origin/{fetch_branch}")
-                        except Exception as exc:
-                            repo.git.rebase("--abort")
-                            raise RuntimeError(
-                                "远端新代码与平台 AI 修复提交发生冲突；工作区已保持原状，等待 AI 合并冲突"
-                            ) from exc
-                    else:
-                        repo.git.checkout("-B", WORKSPACE_BRANCH, f"origin/{fetch_branch}")
+                    repo.git.checkout("-B", fetch_branch, f"origin/{fetch_branch}")
+                    repo.git.reset("--hard", f"origin/{fetch_branch}")
                     repo.git.clean("-fdx")
                 finally:
                     origin.set_url(safe_url)

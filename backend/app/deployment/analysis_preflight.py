@@ -19,7 +19,6 @@ from .gateway import platform_gateway_node
 from .integration_reconcile import adapt_plan_to_current_integrations, reconcile_managed_integrations
 from .integrations import effective_project_environment, environment_values
 from .managed_configuration import ensure_managed_secrets, required_compose_variables
-from .source_repair import apply_safe_build_repairs
 
 def preflight_ai_deployment_plan(
     source_path: str, plan: dict, project: Project, db=None, previous_error: str = ""
@@ -42,9 +41,9 @@ def preflight_ai_deployment_plan(
         build_type, build_file, detected_port = materialize_ai_deployment_plan(
             str(rehearsal), effective_plan, getattr(project, "release_strategy", "auto") or "auto"
         )
-        # Reuse only bounded repair classifiers implemented by the platform.
-        # The previous failure is evidence, never a command or model prompt.
-        safe_repairs = apply_safe_build_repairs(str(rehearsal), previous_error, project.deployment_mode)
+        # Analysis is intentionally read-only: it may report an evidence-based
+        # fix, but never rewrites a user's source files or build files.
+        safe_repairs: list[str] = []
         managed_integrations: list[str] = []
         generated_secrets: list[str] = []
         if build_type == "compose":

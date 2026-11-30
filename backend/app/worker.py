@@ -366,7 +366,12 @@ def repair_empty_managed_postgres_volume(db, failed: Deployment, project: Projec
 
 
 def maybe_schedule_ai_retry(deployment_id: str) -> None:
-    """Keep the AI deployment loop alive for recoverable startup/access failures."""
+    """AI retries are disabled: source changes are always owner-controlled."""
+    # A retry can rebuild against a stale workspace and makes an AI diagnosis
+    # look like it has authority to change user code. Keep the original
+    # function as a compatibility entrypoint for old queue events, but turn it
+    # into an intentional no-op.
+    return
     with SessionLocal() as db:
         failed = db.get(Deployment, deployment_id)
         if not failed or failed.status != DeployStatus.failed:
@@ -682,9 +687,8 @@ def main():
                 print(f"watchdog reconciliation skipped after concurrent change: {exc}", flush=True)
             next_watchdog = time.monotonic() + 30
         if time.monotonic() >= next_ai_repair_scan:
-            # Failure diagnosis runs asynchronously. Revisit diagnosed
-            # failures after the AI result arrives so a safe recommendation
-            # becomes an automatic repair instead of a passive message.
+            # Failure diagnosis is read-only. The owner chooses when to pull
+            # corrected source and create the next deployment.
             try:
                 with SessionLocal() as db:
                     diagnosed = db.scalars(

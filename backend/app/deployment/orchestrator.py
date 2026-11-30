@@ -65,10 +65,7 @@ from .plan_fingerprint import actionable_plan_fingerprint
 from .ports import choose_node_port as _choose_node_port
 from .release_runtime import stop_deployment
 from .runtime_ports import project_traffic_plan as _project_traffic_plan, traffic_service_roles as _traffic_service_roles
-from .source_optimization import optimize_staged_sources
-from .source_repair import apply_safe_build_repairs
 from .source_staging import stage_source
-from .workspace import persist_verified_changes
 from .login_info import normalize_login_info
 
 def choose_node_port(
@@ -305,16 +302,13 @@ def execute(deployment_id: str) -> None:
             # Run preflight after the final AI-generated build files exist. It
             # catches foreign package sources and cross-platform lock issues
             # before the first remote pull/build instead of waiting to fail.
-            preflight_sources = optimize_staged_sources(work)
-            repaired_files = apply_safe_build_repairs(work, previous_error, project.deployment_mode)
-            workspace_repaired_files = list(repaired_files)
-            preflight_changes = list(dict.fromkeys(preflight_sources + repaired_files))
-            if repaired_files:
-                repair_detail = "已修改项目工作区中的 " + "、".join(repaired_files)
-                lowered_error = (previous_error or "").lower()
-                if "find" in lowered_error and "target" in lowered_error and "no such file or directory" in lowered_error:
-                    repair_detail += "；将 Maven 根目录 target 查找改为递归查找各模块 target，并选择实际可执行 JAR"
-                log(dep.id, "[修复变更] " + repair_detail + "；验证成功后保留修改记录。\n")
+            # User source is read-only to the platform. Diagnostics may point
+            # out an exact correction, but only the repository owner changes
+            # application files and then pulls/redeploys them.
+            preflight_sources = []
+            repaired_files = []
+            workspace_repaired_files = []
+            preflight_changes = []
             if repair_analysis:
                 repair_actions = []
                 if repair_plan_changed:
@@ -1213,15 +1207,6 @@ def execute(deployment_id: str) -> None:
             access = verify_access(db, dep.id, access, verification_paths)
             log_stage(dep.id, "完成", "verify")
             ensure_active(dep.id)
-            if workspace_repaired_files:
-                workspace_result = persist_verified_changes(
-                    project,
-                    work,
-                    source_subpath,
-                    workspace_repaired_files,
-                    dep.id,
-                )
-                log(dep.id, f"[工作区提交] {workspace_result}\n")
             dep = db.get(Deployment, deployment_id)
             replaced = db.scalars(
                 select(Deployment).where(

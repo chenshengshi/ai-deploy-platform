@@ -496,9 +496,9 @@ def analyze_project_deployment(
     )
     if failure_context:
         prompt += (
-            "context.failed_deployment 表示上一轮真实失败。你现在处于自动修复模式，必须根据错误修改生成文件，"
-            "不得原样复述或返回 previous_plan。只修平台生成的部署文件，不修改用户业务源码；"
-            "对 Nginx、Compose、端口、健康检查、依赖构建等平台可控问题必须给出可执行的新方案。"
+            "context.failed_deployment 表示上一轮真实失败。你处于诊断模式：必须根据错误指出根因、相关文件和用户应修改的内容，"
+            "不得修改、提交、合并或写回任何用户源码或生成文件；"
+            "对 Nginx、Compose、端口、健康检查、依赖构建等问题仅给出可执行建议，等待用户修复后重新拉取和发布。"
         )
     url = config.base_url.rstrip("/") + "/chat/completions"
     payload = {"model": config.model, "response_format": {"type": "json_object"}, "messages": [
