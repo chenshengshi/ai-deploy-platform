@@ -84,6 +84,28 @@ class DeploymentSourceContractTests(unittest.TestCase):
         ]
         self.assertEqual(routes.count(("/api/deployments/{item_id}/launch-config", "GET")), 1)
 
+    def test_release_creation_and_history_routes_are_modularized_once(self):
+        from app.deployment.release_routes import deploy, list_deployments, plan_log
+        from app import main
+
+        self.assertIs(main.plan_log, plan_log)
+        self.assertEqual(plan_log({
+            "port_mode": "自动分配", "host_port": None, "container_port": None,
+            "node": "测试节点", "node_address": "127.0.0.1", "build_mode": "Dockerfile", "steps": [],
+        }).splitlines()[0], "[计划] 发布前分析完成")
+        routes = [
+            (route.path, method)
+            for route in app.routes
+            for method in (getattr(route, "methods", None) or set())
+        ]
+        for route in (
+            ("/api/projects/{item_id}/deploy", "POST"),
+            ("/api/deployments", "GET"),
+        ):
+            self.assertEqual(routes.count(route), 1, route)
+        self.assertEqual(deploy.__module__, "app.deployment.release_routes")
+        self.assertEqual(list_deployments.__module__, "app.deployment.release_routes")
+
     def test_node_management_routes_are_registered_once(self):
         routes = [
             (route.path, method)

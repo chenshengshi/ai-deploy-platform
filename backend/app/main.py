@@ -65,6 +65,7 @@ from .deployment.launch_config import deployment_launch_config_service
 from .deployment.container_access import _container_access, router as container_access_router
 from .deployment.registry import router as registry_router
 from .deployment.deletion import router as deployment_deletion_router
+from .deployment.release_routes import plan_log, router as release_routes_router
 from .project_data.integration_analysis import analyze_project_integrations_service, remember_analysis_outcome, _source_workspace_metadata
 from .project_data.analysis_worker import run_project_integration_analysis
 from .project_data.analysis_routes import router as analysis_routes_router
@@ -121,6 +122,7 @@ app.include_router(project_deletion_router)
 app.include_router(managed_credentials_router)
 app.include_router(data_exposures_router)
 app.include_router(deployment_deletion_router)
+app.include_router(release_routes_router)
 app.include_router(chat_routes_router)
 app.include_router(ai_settings_router)
 app.include_router(audit_routes_router)
@@ -1255,146 +1257,6 @@ def update_project(item_id: str, body: ProjectUpdate, db: Session = Depends(get_
 
 
 
-
-
-def plan_log(plan: dict) -> str:
-    port = plan["port_mode"] if plan["host_port"] is None else f"{plan['host_port']} → {plan['container_port'] or '待识别'}"
-    lines = ["[计划] 发布前分析完成", f"目标服务器：{plan['node']}（{plan['node_address']}）", f"构建方式：{plan['build_mode']}", f"端口规划：{port}"]
-    lines.extend(f"{index + 1}. {step['title']}：{step['detail']}" for index, step in enumerate(plan["steps"]))
-    return "\n".join(lines) + "\n"
-
-
-@app.post("/api/projects/{item_id}/deploy", response_model=DeploymentOut)
-def deploy(item_id: str, body: DeployIn, db: Session = Depends(get_db), user: User = Depends(require(Role.admin, Role.deployer))):
-    project, node = db.get(Project, item_id), db.get(Node, body.node_id)
-    if not project or not node:
-        raise HTTPException(404, "项目或节点不存在")
-    _validate_project_credentials(db, user, project)
-    # Deploying from the project form must use exactly what is currently on
-    # screen. Persist configuration in the same transaction that creates the
-    # deployment so users never need to click a separate save button first.
-    submitted = body.model_dump(exclude_unset=True)
-    if "env_text" in submitted:
-        env_text = str(body.env_text or "")
-        invalid = [line for line in env_text.splitlines() if line.strip() and not line.lstrip().startswith("#") and "=" not in line]
-        if invalid:
-            raise HTTPException(400, "环境变量格式应为 KEY=VALUE，每行一项")
-        legacy_modes = {}
-        kept_lines = []
-        for line in env_text.splitlines():
-            if "=" in line and not line.lstrip().startswith("#"):
-                key, value = line.split("=", 1)
-                key = key.strip()
-                if key in {"YUNZHOU_MYSQL_MODE", "YUNZHOU_REDIS_MODE", "YUNZHOU_POSTGRES_MODE"}:
-                    legacy_modes[key.removeprefix("YUNZHOU_").removesuffix("_MODE").lower()] = value.strip()
-                    continue
-            kept_lines.append(line)
-        if legacy_modes:
-            policy = dict(project.integration_policy)
-            for service, mode in legacy_modes.items():
-                policy[service] = "external" if mode.lower() == "external" else "managed"
-            project.integration_policy_json = json.dumps(policy, ensure_ascii=False)
-        cleaned_env = "\n".join(kept_lines).strip()
-        project.env_text_encrypted = encrypt(cleaned_env + "\n" if cleaned_env else "")
-    if "integration_modes" in submitted and body.integration_modes is not None:
-        policy = dict(project.integration_policy)
-        for service in ("mysql", "redis", "postgres"):
-            if service in body.integration_modes:
-                policy[service] = "external" if str(body.integration_modes[service]).lower() == "external" else "managed"
-        project.integration_policy_json = json.dumps(policy, ensure_ascii=False)
-    for field in (
-        "name", "domain", "container_port", "host_port", "load_balance_enabled",
-        "replica_count", "load_balance_strategy", "deployment_mode", "release_strategy",
-    ):
-        if field in submitted:
-            setattr(project, field, getattr(body, field))
-    source_state = project.source_analysis or {}
-    source_phase = source_state.get("phase") or source_state.get("status") or "ready"
-    if source_phase in {"queued", "pulling", "analyzing", "running"}:
-        raise HTTPException(409, "源码仍在后台拉取和分析，请等待项目显示“分析完成”后再发布")
-    if source_phase == "failed":
-        raise HTTPException(409, "源码处理失败，请先在“源码管理”中查看原因并重新分析")
-    require_reachable_node(node, db)
-    active = db.scalar(
-        select(Deployment).where(
-            Deployment.project_id == project.id,
-            Deployment.node_id == node.id,
-            Deployment.status.in_([DeployStatus.queued, DeployStatus.running]),
-        ).order_by(Deployment.created_at.desc())
-    )
-    if active:
-        raise HTTPException(409, f"该项目在此服务器已有进行中的部署任务（{active.id[:8]}），请等待完成或先停止该任务")
-    validate_external_integrations_for_deploy(project, node)
-    plan = make_deployment_plan(project, node, db, allocate_port=True)
-    item = Deployment(project_id=project.id, node_id=node.id, requested_by=user.id, status=DeployStatus.queued, host_port=plan["host_port"], log_text=plan_log(plan))
-    db.add(item)
-    db.flush()
-    audit(db, user, "deploy", "deployment", item.id, f"{project.name} -> {node.name}; current form configuration saved atomically")
-    db.commit()
-    db.refresh(item)
-    return item
-
-
-@app.get("/api/deployments")
-def list_deployments(project_id: str | None = None, db: Session = Depends(get_db), user: User = Depends(current_user)):
-    access_condition = None
-    query = select(Deployment).order_by(desc(Deployment.created_at))
-    if user.role != Role.admin:
-        access_condition = Deployment.project_id.in_(select(Project.id).where(
-            (Project.owner_id == user.id) | Project.id.in_(select(ProjectAccess.project_id).where(ProjectAccess.user_id == user.id))
-        ))
-        query = query.where(access_condition)
-    if project_id:
-        query = query.where(Deployment.project_id == project_id)
-    deployments = db.scalars(query.limit(100)).all()
-
-    # The project cards need both the newest attempt and the currently online
-    # successful release. A global LIMIT alone can hide those rows when one
-    # project has a long deployment history, making a healthy project appear
-    # failed because only an old failure remains in the client cache.
-    if not project_id:
-        def ranked_ids(status: DeployStatus | None = None):
-            ranked_query = select(
-                Deployment.id.label("deployment_id"),
-                func.row_number().over(
-                    partition_by=Deployment.project_id,
-                    order_by=Deployment.created_at.desc(),
-                ).label("row_number"),
-            )
-            if access_condition is not None:
-                ranked_query = ranked_query.where(access_condition)
-            if status is not None:
-                ranked_query = ranked_query.where(Deployment.status == status)
-            ranked = ranked_query.subquery()
-            return select(ranked.c.deployment_id).where(ranked.c.row_number == 1)
-
-        summary_ids = ranked_ids().union(ranked_ids(DeployStatus.success))
-        summary_rows = db.scalars(
-            select(Deployment)
-            .where(Deployment.id.in_(summary_ids))
-            .order_by(desc(Deployment.created_at))
-        ).all()
-        known_ids = {item.id for item in deployments}
-        deployments.extend(item for item in summary_rows if item.id not in known_ids)
-        deployments.sort(key=lambda item: item.created_at, reverse=True)
-    ids = [item.id for item in deployments]
-    requester_ids = {item.requested_by for item in deployments}
-    requesters = {
-        item.id: item
-        for item in db.scalars(select(User).where(User.id.in_(requester_ids))).all()
-    } if requester_ids else {}
-    reservations: dict[str, list[DeploymentPortReservation]] = {}
-    if ids:
-        for row in db.scalars(select(DeploymentPortReservation).where(
-            DeploymentPortReservation.deployment_id.in_(ids),
-            DeploymentPortReservation.status.in_(["reserved", "active"]),
-        ).order_by(DeploymentPortReservation.created_at)).all():
-            reservations.setdefault(row.deployment_id, []).append(row)
-    return [deployment_view(
-        item, db, include_log=bool(project_id and item.status in (DeployStatus.queued, DeployStatus.running)),
-        port_reservations=reservations.get(item.id, []),
-        requester_by_id=requesters,
-    ) for item in deployments]
 
 
 @app.get("/api/deployments/{item_id}")
