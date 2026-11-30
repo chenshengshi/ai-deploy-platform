@@ -1,74 +1,54 @@
 import base64
 import asyncio
-import copy
 import hashlib
 import ipaddress
 import json
 import re
-import socket
 import shlex
-import shutil
-import struct
-import tarfile
-import threading
-import time
-import uuid
-import zipfile
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
-from zoneinfo import ZoneInfo
 from urllib.parse import urlsplit
 
-import httpx
 from cryptography import x509
 from cryptography.x509.oid import NameOID
 from fastapi import BackgroundTasks, Depends, FastAPI, File, Form, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse, Response
-from sqlalchemy import desc, func, or_, select, text
+from fastapi.responses import JSONResponse, Response
+from sqlalchemy import desc, func, select, text
 from sqlalchemy.orm import Session
-from jose import JWTError, jwt
+from jose import JWTError
 
-from .ai import analyze_delete_scope, analyze_project_deployment, deployment_followup, reconcile_followup_live_state, understand
-from .audit import audit, cleanup_audit_logs as _cleanup_audit_logs
+from .audit import audit
 from .audit_routes import router as audit_routes_router
 from .auth import SESSION_COOKIE_NAME, current_user, require, user_from_token
-from .auth_routes import router as auth_router, validate_password
+from .auth_routes import router as auth_router
 from .user_management import router as user_management_router
-from .backup import router as backup_router, start_backup_scheduler
+from .backup import router as backup_router
 from .bootstrap.startup import startup
 from .certificates import _certificate_view, _domain_matches_pattern, _matching_certificates, _save_shared_certificate, _validated_certificate_material
 from .certificate_routes import router as certificate_routes_router
-from .chat.diagnostics import deployment_from_message_url, diagnose_blank_frontend
-from .chat.external_services import extract_external_mysql_config
-from .chat.intents import explicit_project_match, fallback_action_from_message, fuzzy_project_match, is_confirmation, normalize_message
-from .chat.responses import format_failure_diagnosis
-from .chat.sessions import chat_session_dict, chat_session_for_user
-from .chat.status_queries import asks_active_deployment_summary
 from .chat.deployment_followup import deployment_ai_followup_service
 from .chat.routes import router as chat_routes_router
 from .chat.service import chat_service
 from .config import decrypt, encrypt, settings
-from .database import Base, SessionLocal, engine, get_db
+from .database import SessionLocal, get_db
 from .git_credentials import (
     credential_for_user as _credential_for_user,
     router as git_credentials_router,
     validate_project_credentials as _validate_project_credentials,
 )
-from .project_data.sql_safety import data_change_confirmation_token, extract_direct_sql, high_risk_matches, is_high_risk_sql, sql_kind
-from .deployment.logs import deployment_log_path, read_deployment_log
+from .project_data.sql_safety import data_change_confirmation_token, sql_kind
+from .deployment.logs import deployment_log_path
 from .deployment.log_rendering import compact_docker_pull_log
-from .deployment.lifecycle import can_switch_to_release, is_verified_release
-from .deployment.pipeline_view import render_pipeline_steps
-from .deployer import _complete_source_compose, cleanup_registry_versions, choose_port, compose_project_name, configure_platform_gateway, delete_deployment_resources, deployment_compose_project_name, detect_frontend_api_routes, effective_project_environment, environment_values, external_integration_preflight, git_source_location, platform_gateway_node, preflight_ai_deployment_plan, project_directory, reconcile_runtime_frontend_routes, remove_project_managed_data_service, stage_source, start_deployment, stop_deployment, stop_project_data_services, verify_access
-from .experience import contains_corruption, portable_experience, prepare_new_experience
+from .deployment.lifecycle import is_verified_release
+from .deployer import configure_platform_gateway, deployment_compose_project_name, platform_gateway_node, start_deployment, stop_deployment, stop_project_data_services, verify_access
+from .experience import prepare_new_experience
 from .node_management import (
     require_reachable_node,
     router as node_management_router,
 )
-from .models import AiConfig, AuditLog, CertificateStore, ChatMessage, ChatSession, DeployStatus, Deployment, DeploymentExperience, DeploymentPortReservation, DeploymentSettings, Node, Project, ProjectAccess, ProjectDomainConfig, ProjectReplica, Role, SecurityConfig, SourceType, User
-from .runtime_cache import invalidate_runtime_cache, read_runtime_cache as _runtime_cache_read, runtime_cache_key as _runtime_cache_key, runtime_cache_lock, write_runtime_cache as _runtime_cache_write
+from .models import AuditLog, CertificateStore, DeployStatus, Deployment, DeploymentExperience, DeploymentPortReservation, DeploymentSettings, Node, Project, ProjectAccess, ProjectDomainConfig, ProjectReplica, Role, SourceType, User
+from .runtime_cache import invalidate_runtime_cache
 from .deployment.runtime_snapshot import runtime_snapshot
 from .deployment.settings import get_deployment_settings
 from .deployment.view_service import deployment_view, make_deployment_plan
@@ -78,54 +58,33 @@ from .deployment.external_preflight import validate_external_integrations_for_de
 from .deployment.recovery_route import router as deployment_recovery_router
 from .deployment.scaling import scale_project_service_all, scale_single_service
 from .deployment.launch_config import deployment_launch_config_service
-from .deployment.container_access import (
-    _container_access,
-    _container_browser_run,
-    router as container_access_router,
-)
-from .deployment.registry import (
-    _delete_project_registry_repositories,
-    _project_registry_repositories,
-    _registry_request,
-    router as registry_router,
-)
+from .deployment.container_access import _container_access, router as container_access_router
+from .deployment.registry import router as registry_router
 from .deployment.deletion import router as deployment_deletion_router
 from .project_data.integration_analysis import analyze_project_integrations_service, _source_workspace_metadata
 from .project_data.database_operations import (
     _execute_project_data_change,
-    _execute_project_migrations,
-    _project_migration_plan,
     _query_project_database,
 )
 from .project_data.deletion import router as project_deletion_router
 from .project_data.managed_credentials import managed_credentials_service, router as managed_credentials_router
 from .project_data.data_exposures import router as data_exposures_router
-from .project_setup import (
-    env_map as _env_map,
-    normalized_uploaded_source_root as _normalized_uploaded_source_root,
-    router as project_setup_router,
-)
+from .project_setup import router as project_setup_router
 from .project_runtime_config import router as project_runtime_config_router
 from .system_settings.ai import router as ai_settings_router
 from .system_settings.network import router as network_settings_router
 from .system_settings.deployment import router as deployment_settings_router
-from .system_settings.security import get_security_config, router as security_settings_router
+from .system_settings.security import router as security_settings_router
 from .system_settings.branding import router as branding_settings_router
-from .runtime_scaling import _next_service_instance_name, _replicas_for_scale_down, _service_instance_prefix, _service_instance_sequence
-from .runtime_topology import _NON_SCALABLE_SERVICES, _route_groups_for_services, _runtime_entry_is_data, _runtime_entry_is_running, _service_role, _traffic_plan
+from .runtime_scaling import _service_instance_prefix
+from .runtime_topology import _route_groups_for_services, _runtime_entry_is_data, _runtime_entry_is_running, _service_role
 from .schemas import (
-    AiConfigIn,
-    AiConfigOut,
     ChatIn,
     ChatOut,
     DeployIn,
     DeploymentOut,
-    DeploymentSettingsIn,
-    DeploymentSettingsOut,
     ProjectUpdate,
     ScaleProjectIn,
-    SecuritySettingsIn,
-    SecuritySettingsOut,
     SqlConsoleIn,
     ProjectOut,
 )
@@ -2508,84 +2467,6 @@ def rollback_deployment(item_id: str, db: Session = Depends(get_db), user: User 
         db.commit()
     invalidate_runtime_cache()
     return {"ok": True, "verified": True, "release": target.release, "access_url": access}
-
-
-def _legacy_deployment_recovery_analysis(item_id: str, db: Session = Depends(get_db), _: User = Depends(current_user)):
-    item = db.get(Deployment, item_id)
-    if not item:
-        raise HTTPException(404, "部署不存在")
-    project, node = db.get(Project, item.project_id), db.get(Node, item.node_id)
-    if not project or not node:
-        raise HTTPException(409, "项目或部署服务器不存在")
-    release_dir = f"{node.work_dir.rstrip('/')}/{project_directory(project)}/{item.release}" if item.release else ""
-    legacy_dir = f"{node.work_dir.rstrip('/')}/{project.slug}/{item.release}" if item.release else ""
-    with SSHNode(node) as ssh:
-        _, resolved = ssh.run(
-            f"if [ -d {shlex.quote(release_dir)} ]; then printf %s {shlex.quote(release_dir)}; "
-            f"elif [ -d {shlex.quote(legacy_dir)} ]; then printf %s {shlex.quote(legacy_dir)}; fi"
-        )
-        actual_dir = resolved.strip()
-        compose_file = ""
-        if actual_dir:
-            _, compose_file = ssh.run(
-                f"cd {shlex.quote(actual_dir)} && for f in .yunzhou.ai.compose.yml .yunzhou.compose.yml compose.yml compose.yaml docker-compose.yml docker-compose.yaml; "
-                "do [ -f \"$f\" ] && printf %s \"$f\" && break; done"
-            )
-        image_exists = False
-        if item.image_name:
-            image_exists = ssh.run(f"docker image inspect {shlex.quote(item.image_name)} >/dev/null 2>&1")[0] == 0
-        _, volume_output = ssh.run(
-            f"docker volume ls -q --filter label=com.docker.compose.project={shlex.quote('yz-' + project.slug)}"
-        )
-    is_compose = not bool(item.image_name)
-    recoverable = bool(actual_dir and ((compose_file.strip() if is_compose else image_exists)))
-    missing = []
-    if not actual_dir:
-        missing.append("原发布目录")
-    if is_compose and not compose_file.strip():
-        missing.append("Compose 配置")
-    if not is_compose and not image_exists:
-        missing.append("应用镜像")
-    plan = make_deployment_plan(project, node, db)
-    evidence = {
-        "release_dir": actual_dir or None,
-        "compose_file": compose_file.strip() or None,
-        "image": item.image_name,
-        "image_exists": image_exists,
-        "volumes": [value for value in volume_output.splitlines() if value.strip()],
-        "missing": missing,
-    }
-    summary = "原版本文件完整，可以直接启用服务。" if recoverable else f"原版本不可直接恢复：{'、'.join(missing)}缺失。"
-    advice = "确认后直接启动原容器。" if recoverable else "需要从项目源重新拉取、分析、构建并部署；固定 Service、域名和副本设置继续沿用。"
-    diagnostic_detail = ""
-    try:
-        ai_result = deployment_followup(db, item, project, node, "恢复前检查", json.dumps(evidence, ensure_ascii=False))
-        diagnostic_detail = "\n\n".join(str(value) for value in (ai_result.get("summary"), ai_result.get("advice")) if value)
-    except Exception:
-        pass
-    return {
-        "recoverable": recoverable, "summary": summary, "advice": advice,
-        "diagnostic_detail": diagnostic_detail,
-        "evidence": evidence,
-        "rebuild_plan": {
-            "source": "Git 仓库" if project.source_type == SourceType.git else "已上传源码",
-            "node": node.name,
-            "build_mode": plan.get("build_mode"),
-            "service_entry": item.access_url,
-            "replicas": max(1, int(project.replica_count or 1)) if project.load_balance_enabled else 1,
-            "steps": ["重新获取源码", "AI 分析项目与依赖", "重新构建应用", "恢复 Service 后端", "验证访问"],
-        },
-    }
-
-
-
-
-
-
-
-
-
-
 
 
 
