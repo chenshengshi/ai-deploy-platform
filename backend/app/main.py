@@ -72,6 +72,7 @@ from .runtime_cache import invalidate_runtime_cache, read_runtime_cache as _runt
 from .deployment.runtime_snapshot import runtime_snapshot
 from .deployment.settings import get_deployment_settings
 from .deployment.view_service import deployment_view, make_deployment_plan
+from .deployment.plan_route import router as deployment_plan_router
 from .deployment.scaling import scale_project_service_all, scale_single_service
 from .deployment.launch_config import deployment_launch_config_service
 from .deployment.container_access import (
@@ -142,6 +143,7 @@ app.add_middleware(
     allow_headers=["Authorization", "Content-Type"],
 )
 app.include_router(backup_router)
+app.include_router(deployment_plan_router)
 app.include_router(certificate_routes_router)
 app.include_router(container_access_router)
 app.include_router(registry_router)
@@ -1611,7 +1613,6 @@ def plan_log(plan: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
-@app.get("/api/projects/{item_id}/deployment-plan")
 def project_deployment_plan(item_id: str, node_id: str, db: Session = Depends(get_db), _: User = Depends(current_user)):
     project, node = db.get(Project, item_id), db.get(Node, node_id)
     if not project or not node:
