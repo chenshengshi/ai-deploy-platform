@@ -78,6 +78,33 @@ def _source_workspace_metadata(item: Project) -> tuple[str | None, str | None]:
     return source, None
 
 
+def _source_env_key(text: str, candidates: tuple[str, ...], fallback: str) -> str:
+    """Prefer the environment variable the project actually names in source."""
+    for key in candidates:
+        if re.search(rf"(?<![A-Za-z0-9_]){re.escape(key)}(?![A-Za-z0-9_])", text):
+            return key
+    return fallback
+
+
+def _integration_bindings(text: str) -> dict[str, dict[str, str]]:
+    """Map connection fields to source-level names, never platform names."""
+    return {
+        "mysql": {
+            "host": _source_env_key(text, ("MYSQL_HOST", "DB_HOST", "DATABASE_HOST"), "MYSQL_HOST"),
+            "port": _source_env_key(text, ("MYSQL_PORT", "DB_PORT", "DATABASE_PORT"), "MYSQL_PORT"),
+            "database": _source_env_key(text, ("MYSQL_DATABASE", "DB_DATABASE", "DB_NAME", "DATABASE_NAME"), "MYSQL_DATABASE"),
+            "username": _source_env_key(text, ("MYSQL_USERNAME", "MYSQL_USER", "DB_USERNAME", "DB_USER", "DATABASE_USERNAME"), "MYSQL_USERNAME"),
+            "password": _source_env_key(text, ("MYSQL_PASSWORD", "DB_PASSWORD", "DATABASE_PASSWORD"), "MYSQL_PASSWORD"),
+        },
+        "redis": {
+            "host": _source_env_key(text, ("REDIS_HOST", "CACHE_HOST"), "REDIS_HOST"),
+            "port": _source_env_key(text, ("REDIS_PORT", "CACHE_PORT"), "REDIS_PORT"),
+            "database": _source_env_key(text, ("REDIS_DATABASE", "REDIS_DB", "CACHE_DATABASE"), "REDIS_DATABASE"),
+            "password": _source_env_key(text, ("REDIS_PASSWORD", "CACHE_PASSWORD"), "REDIS_PASSWORD"),
+        },
+    }
+
+
 def _runtime_service_versions(item: Project, plan: dict | None, db: Session, source_path: str | Path | None = None) -> list[dict]:
     """Build the small, auditable runtime-version summary shown in source management."""
     policy = get_deployment_settings(db)
@@ -221,6 +248,7 @@ def analyze_project_integrations_service(item_id: str, db: Session, user: User):
                 break
         lower = config_text.lower()
         services, required, inferred = [], [], []
+        integration_bindings = _integration_bindings(config_text)
         if any(token in lower for token in ("jdbc:mysql", "mysql2", "mysql.createpool", "mysql", "druid")):
             services.append("MySQL")
             db_name = ""
@@ -462,6 +490,7 @@ def analyze_project_integrations_service(item_id: str, db: Session, user: User):
             "services": services,
             "required": required,
             "inferred": inferred,
+            "integration_bindings": integration_bindings,
             "model": model,
             "build_environment": list(plan.get("build_environment") or []) if plan else [],
             "runtime_services": _runtime_service_versions(item, plan, db, source),

@@ -3384,6 +3384,15 @@ function ProjectDetail({
     if (value !== "") lines.push(`${key}=${value}`);
     setEnvText(lines.filter((line, index, all) => line.trim() || index < all.length - 1).join("\n"));
   };
+  const setEnvValues = (values) => {
+    const changes = new Map(Object.entries(values));
+    const lines = envText.split(/\r?\n/).filter((line) => {
+      const key = line.includes("=") ? line.slice(0, line.indexOf("=")).trim() : "";
+      return !changes.has(key);
+    });
+    for (const [key, value] of changes) if (value !== "") lines.push(`${key}=${value}`);
+    setEnvText(lines.filter((line, index, all) => line.trim() || index < all.length - 1).join("\n"));
+  };
   const analyzeIntegrations = async (modeOverride = deploymentMode, force = false) => {
     if (integrationPendingRef.current) return;
     if (!force && integrationAnalysis) return;
@@ -3410,16 +3419,16 @@ function ProjectDetail({
     setIntegrationTesting(service);
     try {
       const prefix = service === "mysql" ? "YUNZHOU_MYSQL_" : "YUNZHOU_REDIS_";
+      const binding = integrationAnalysis?.integration_bindings?.[service] || {};
+      const value = (field) => envValues[binding[field]] ?? envValues[`${prefix}${field.toUpperCase()}`] ?? "";
       const result = await api(`/projects/${project.id}/integration-test`, {
         method: "POST",
         body: JSON.stringify({
           service,
           node_id: node,
-          host: envValues[`${prefix}HOST`] || "",
-          port: envValues[`${prefix}PORT`] || (service === "mysql" ? "3306" : "6379"),
-          database: envValues[`${prefix}DATABASE`] || (service === "redis" ? "0" : ""),
-          username: envValues[`${prefix}USERNAME`] || "",
-          password: envValues[`${prefix}PASSWORD`] || "",
+          host: value("host"), port: value("port") || (service === "mysql" ? "3306" : "6379"),
+          database: value("database") || (service === "redis" ? "0" : ""),
+          username: value("username"), password: value("password"),
         }),
       });
       notify?.(result.message, "success");
@@ -3767,6 +3776,17 @@ function ProjectDetail({
     .filter((item, index, all) => item?.key && all.findIndex((row) => row?.key === item.key) === index);
   const manualAnalysisItems = analysisRequired.filter((item) =>
     !item.key.startsWith("YUNZHOU_MYSQL_") && !item.key.startsWith("YUNZHOU_REDIS_"));
+  const mysqlBinding = integrationAnalysis?.integration_bindings?.mysql || {
+    host: "MYSQL_HOST", port: "MYSQL_PORT", database: "MYSQL_DATABASE", username: "MYSQL_USERNAME", password: "MYSQL_PASSWORD",
+  };
+  const redisBinding = integrationAnalysis?.integration_bindings?.redis || {
+    host: "REDIS_HOST", port: "REDIS_PORT", database: "REDIS_DATABASE", password: "REDIS_PASSWORD",
+  };
+  const integrationValue = (service, field, binding) => envValues[binding[field]] ?? envValues[`YUNZHOU_${service.toUpperCase()}_${field.toUpperCase()}`] ?? "";
+  const setIntegrationValue = (service, field, binding, value) => setEnvValues({
+    [binding[field]]: value,
+    [`YUNZHOU_${service.toUpperCase()}_${field.toUpperCase()}`]: value,
+  });
   const deployButtonText = activeDeployment
     ? "已有任务进行中"
     : sourceIsBusy
@@ -4106,11 +4126,11 @@ function ProjectDetail({
                             </label>
                             {envValues.YUNZHOU_MYSQL_MODE === "external" ? (
                               <div className="service-fields">
-                                <Field label="数据库地址"><input value={envValues.YUNZHOU_MYSQL_HOST || ""} onChange={(e) => setEnvValue("YUNZHOU_MYSQL_HOST", e.target.value)} placeholder="例如 192.168.4.16" /></Field>
-                                <Field label="端口"><input value={envValues.YUNZHOU_MYSQL_PORT || "3306"} onChange={(e) => setEnvValue("YUNZHOU_MYSQL_PORT", e.target.value)} placeholder="3306" /></Field>
-                                <Field label="数据库名称"><input value={envValues.YUNZHOU_MYSQL_DATABASE || ""} onChange={(e) => setEnvValue("YUNZHOU_MYSQL_DATABASE", e.target.value)} placeholder="例如 wms" /></Field>
-                                <Field label="用户名"><input value={envValues.YUNZHOU_MYSQL_USERNAME || ""} onChange={(e) => setEnvValue("YUNZHOU_MYSQL_USERNAME", e.target.value)} /></Field>
-                                <Field label="密码"><input type="password" value={envValues.YUNZHOU_MYSQL_PASSWORD || ""} onChange={(e) => setEnvValue("YUNZHOU_MYSQL_PASSWORD", e.target.value)} /></Field>
+                                <Field label={`数据库地址（${mysqlBinding.host}）`}><input value={integrationValue("mysql", "host", mysqlBinding)} onChange={(e) => setIntegrationValue("mysql", "host", mysqlBinding, e.target.value)} placeholder="例如 192.168.4.16" /></Field>
+                                <Field label={`端口（${mysqlBinding.port}）`}><input value={integrationValue("mysql", "port", mysqlBinding) || "3306"} onChange={(e) => setIntegrationValue("mysql", "port", mysqlBinding, e.target.value)} placeholder="3306" /></Field>
+                                <Field label={`数据库名称（${mysqlBinding.database}）`}><input value={integrationValue("mysql", "database", mysqlBinding)} onChange={(e) => setIntegrationValue("mysql", "database", mysqlBinding, e.target.value)} placeholder="例如 wms" /></Field>
+                                <Field label={`用户名（${mysqlBinding.username}）`}><input value={integrationValue("mysql", "username", mysqlBinding)} onChange={(e) => setIntegrationValue("mysql", "username", mysqlBinding, e.target.value)} /></Field>
+                                <Field label={`密码（${mysqlBinding.password}）`}><input type="password" value={integrationValue("mysql", "password", mysqlBinding)} onChange={(e) => setIntegrationValue("mysql", "password", mysqlBinding, e.target.value)} /></Field>
                                 <div className="service-test-row"><button className="ghost" disabled={integrationTesting === "mysql"} onClick={() => testIntegration("mysql")}>{integrationTesting === "mysql" ? <LoaderCircle className="spin" /> : <Activity />}测试 MySQL 连接</button></div>
                               </div>
                             ) : <div className="managed-service-note"><Bot />发布时由 AI 创建项目专用 MySQL，并自动生成数据库和凭据。</div>}
@@ -4124,10 +4144,10 @@ function ProjectDetail({
                             </label>
                             {envValues.YUNZHOU_REDIS_MODE === "external" ? (
                               <div className="service-fields">
-                                <Field label="Redis 地址"><input value={envValues.YUNZHOU_REDIS_HOST || ""} onChange={(e) => setEnvValue("YUNZHOU_REDIS_HOST", e.target.value)} placeholder="例如 192.168.4.16" /></Field>
-                                <Field label="端口"><input value={envValues.YUNZHOU_REDIS_PORT || "6379"} onChange={(e) => setEnvValue("YUNZHOU_REDIS_PORT", e.target.value)} placeholder="6379" /></Field>
-                                <Field label="库编号"><input value={envValues.YUNZHOU_REDIS_DATABASE || "0"} onChange={(e) => setEnvValue("YUNZHOU_REDIS_DATABASE", e.target.value)} placeholder="0" /></Field>
-                                <Field label="密码（可不填）"><input type="password" value={envValues.YUNZHOU_REDIS_PASSWORD || ""} onChange={(e) => setEnvValue("YUNZHOU_REDIS_PASSWORD", e.target.value)} /></Field>
+                                <Field label={`Redis 地址（${redisBinding.host}）`}><input value={integrationValue("redis", "host", redisBinding)} onChange={(e) => setIntegrationValue("redis", "host", redisBinding, e.target.value)} placeholder="例如 192.168.4.16" /></Field>
+                                <Field label={`端口（${redisBinding.port}）`}><input value={integrationValue("redis", "port", redisBinding) || "6379"} onChange={(e) => setIntegrationValue("redis", "port", redisBinding, e.target.value)} placeholder="6379" /></Field>
+                                <Field label={`库编号（${redisBinding.database}）`}><input value={integrationValue("redis", "database", redisBinding) || "0"} onChange={(e) => setIntegrationValue("redis", "database", redisBinding, e.target.value)} placeholder="0" /></Field>
+                                <Field label={`密码（${redisBinding.password}，可不填）`}><input type="password" value={integrationValue("redis", "password", redisBinding)} onChange={(e) => setIntegrationValue("redis", "password", redisBinding, e.target.value)} /></Field>
                                 <div className="service-test-row"><button className="ghost" disabled={integrationTesting === "redis"} onClick={() => testIntegration("redis")}>{integrationTesting === "redis" ? <LoaderCircle className="spin" /> : <Activity />}测试 Redis 连接</button></div>
                               </div>
                             ) : <div className="managed-service-note"><Bot />发布时由 AI 创建项目专用 Redis，并自动完成连接配置。</div>}
