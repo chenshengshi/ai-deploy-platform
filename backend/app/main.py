@@ -43,6 +43,7 @@ from .deployment.lifecycle_routes import (
     stop,
 )
 from .project_data.analysis_routes import router as analysis_routes_router
+from .project_data.quick_release import router as quick_release_router
 from .project_data.integration_verification import router as integration_test_router
 from .project_data.deletion import router as project_deletion_router
 from .project_data.managed_credentials import router as managed_credentials_router
@@ -113,6 +114,7 @@ app.include_router(auth_router)
 app.include_router(user_management_router)
 app.include_router(integration_test_router)
 app.include_router(analysis_routes_router)
+app.include_router(quick_release_router)
 
 
 @app.post("/api/chat", response_model=ChatOut)

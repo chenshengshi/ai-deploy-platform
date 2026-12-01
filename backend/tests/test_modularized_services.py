@@ -109,6 +109,17 @@ class DeploymentSourceContractTests(unittest.TestCase):
         self.assertEqual(deploy.__module__, "app.deployment.release_routes")
         self.assertEqual(list_deployments.__module__, "app.deployment.release_routes")
 
+    def test_quick_release_route_is_owned_by_project_data_module(self):
+        from app.project_data.quick_release import queue_project_quick_release
+
+        routes = [
+            (route.path, method)
+            for route in app.routes
+            for method in (getattr(route, "methods", None) or set())
+        ]
+        self.assertEqual(routes.count(("/api/projects/{item_id}/quick-release", "POST")), 1)
+        self.assertEqual(queue_project_quick_release.__module__, "app.project_data.quick_release")
+
     def test_release_inspection_routes_are_modularized_once(self):
         from app.deployment.inspection_routes import restart_deployment_runtime_action
         from app import main

@@ -293,6 +293,19 @@ class DeployIn(BaseModel):
     integration_modes: dict[str, str] | None = None
 
 
+class QuickReleaseIn(BaseModel):
+    """Request a safe source refresh followed by an ordinary release."""
+
+    node_id: str
+
+
+class QuickReleaseOut(BaseModel):
+    project_id: str
+    node_id: str
+    status: str
+    summary: str
+
+
 class ScaleProjectIn(BaseModel):
     replicas: int = Field(ge=1, le=10)
 

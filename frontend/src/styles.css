@@ -646,6 +646,23 @@ tbody tr:last-child td {
 .project-deploying-badge svg { width: 11px; height: 11px; }
 .project-deploying-badge.error { color: #dc3f4f; background: #fff0f1; }
 .project-card-actions { display: flex; align-items: center; gap: 7px; }
+.update-version-button { color: #5d55d8; border-color: #dedbff; background: #fafaff; }
+.update-version-button svg { width: 14px; height: 14px; }
+.quick-release-copy { display: flex; align-items: flex-start; gap: 12px; }
+.quick-release-copy h4 { margin: 2px 0 5px; font-size: 16px; color: #202a3a; }
+.quick-release-copy p, .quick-release-note { margin: 0; color: #718096; line-height: 1.55; font-size: 13px; }
+.quick-release-icon { display: grid; flex: 0 0 auto; place-items: center; width: 38px; height: 38px; border-radius: 11px; background: #eeedff; color: #635bdb; }
+.quick-release-icon svg { width: 20px; }
+.quick-release-note { margin: 16px 0 12px; padding: 10px 12px; border-radius: 9px; background: #f5f7ff; color: #5d6380; }
+.quick-release-upload { display: flex; align-items: center; gap: 10px; min-height: 50px; padding: 0 13px; border: 1px dashed #bdb8ff; border-radius: 10px; color: #5149ca; cursor: pointer; overflow: hidden; }
+.quick-release-upload input { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+.quick-release-upload span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.quick-release-node { margin-top: 14px; }
+.open-api-guide { display: grid; gap: 12px; color: #657187; font-size: 13px; line-height: 1.55; }
+.open-api-guide > p { margin: 0; }
+.open-api-guide > div, .open-api-guide section { display: grid; gap: 5px; padding: 10px 12px; border: 1px solid #e8e9f4; border-radius: 9px; background: #fafbff; }
+.open-api-guide b, .open-api-guide h4 { color: #27334a; margin: 0; font-size: 13px; }
+.open-api-guide code { overflow-wrap: anywhere; color: #5149ca; font-size: 12px; }
 .danger-text { color: #dc3f4f !important; }
 .project-card-error { border-color: #f2d3d7; }
 .project-card-online { border-color: #d5ede4; }

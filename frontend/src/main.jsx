@@ -139,6 +139,71 @@ function ConfirmDialog({
     </Modal>
   );
 }
+
+function QuickReleaseDialog({ project, nodes, defaultNodeId, notify, onClose, onQueued }) {
+  const isUpload = project.source_type === "upload";
+  const [nodeId, setNodeId] = useState(defaultNodeId || nodes[0]?.id || "");
+  const [file, setFile] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const submit = async () => {
+    if (!nodeId) return setError("请选择发布服务器");
+    if (isUpload && !file) return setError("请选择新版本源码压缩包");
+    setBusy(true);
+    setError("");
+    try {
+      if (isUpload) {
+        const data = new FormData();
+        data.append("files", file, file.name);
+        await api(`/projects/${project.id}/upload?append=false&finalize=true`, { method: "POST", body: data, retry: true });
+      }
+      const result = await api(`/projects/${project.id}/quick-release`, {
+        method: "POST",
+        body: JSON.stringify({ node_id: nodeId }),
+      });
+      notify?.(result.summary, "success", 7000);
+      onQueued?.();
+      onClose();
+    } catch (e) {
+      setError(e.message || "更新版本未能启动");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Modal title="更新版本" onClose={busy ? undefined : onClose}>
+      <div className="quick-release-copy">
+        <div className="quick-release-icon"><RefreshCw /></div>
+        <div>
+          <h4>{isUpload ? "上传新源码并发布" : "拉取最新代码并发布"}</h4>
+          <p>{isUpload ? "上传后平台会重新分析、构建和验证新版本。" : `将拉取 ${project.git_branch || "默认"} 分支，重新分析、构建和验证新版本。`}</p>
+        </div>
+      </div>
+      <p className="quick-release-note">当前线上版本会持续运行，只有新版本验证通过才会切换。</p>
+      {isUpload && (
+        <label className="quick-release-upload">
+          <FileArchive />
+          <span>{file ? file.name : "选择 ZIP 源码压缩包"}</span>
+          <input type="file" accept=".zip,application/zip" onChange={(event) => setFile(event.target.files?.[0] || null)} />
+        </label>
+      )}
+      <label className="field quick-release-node">
+        <span>发布服务器</span>
+        <select value={nodeId} onChange={(event) => setNodeId(event.target.value)}>
+          {nodes.map((node) => <option key={node.id} value={node.id}>{node.name} · {node.host}</option>)}
+        </select>
+      </label>
+      {error && <div className="form-error">{error}</div>}
+      <div className="modal-actions">
+        <button className="ghost" disabled={busy} onClick={onClose}>取消</button>
+        <button className="primary" disabled={busy || !nodeId || (isUpload && !file)} onClick={submit}>
+          {busy && <LoaderCircle className="spin" />}
+          {isUpload ? "上传并发布" : "拉取并发布"}
+        </button>
+      </div>
+    </Modal>
+  );
+}
 function DeleteDeploymentDialog({ item, busy, onConfirm, onClose }) {
   const [preview, setPreview] = useState(null),
     [error, setError] = useState("");
@@ -1784,6 +1849,8 @@ function Projects({ me }) {
     [showCredential, setShowCredential] = useState(false),
     [selected, setSelected] = useState(null),
     [selectedDeployment, setSelectedDeployment] = useState(null),
+    [quickRelease, setQuickRelease] = useState(null),
+    [quickReleaseNodes, setQuickReleaseNodes] = useState([]),
     [detailRevision, setDetailRevision] = useState(0),
     [domainFor, setDomainFor] = useState(null),
     [startingIds, setStartingIds] = useState(() => new Set()),
@@ -1821,6 +1888,18 @@ function Projects({ me }) {
     setShow(false);
     notify("项目已创建，正在后台准备和分析源码", "success", 6000);
     load();
+  };
+  const openQuickRelease = async (project, state, event) => {
+    event.stopPropagation();
+    try {
+      const nodes = await api("/nodes");
+      const available = nodes.filter((node) => node.enabled && node.last_status !== "offline");
+      if (!available.length) throw new Error("没有可用的发布服务器");
+      setQuickReleaseNodes(available);
+      setQuickRelease({ project, nodeId: state.deployment?.node_id || available[0].id });
+    } catch (error) {
+      notify(error.message || "无法读取可用服务器", "error", 6000);
+    }
   };
   const projectStates = items.map((project) => ({ project, state: projectCardState(project, deployments, startingIds) }));
   const filterGroup = (kind) => kind === "online" ? "online" : kind === "stopped" ? "stopped" : kind === "error" ? "error" : "pending";
@@ -1942,6 +2021,11 @@ function Projects({ me }) {
                       {state.secondaryAction}
                     </button>
                   )}
+                  {me.role !== "viewer" && (
+                    <button className="ghost compact update-version-button" onClick={(event) => openQuickRelease(x, state, event)}>
+                      <RefreshCw />更新
+                    </button>
+                  )}
                   <button className={state.kind === "online" ? "primary compact" : "ghost compact"} disabled={state.label === "启动中"} onClick={openPrimary}>
                     {state.action}
                   </button>
@@ -1974,6 +2058,16 @@ function Projects({ me }) {
       )}{" "}
       {showCredential && (
         <CredentialModal onClose={() => setShowCredential(false)} />
+      )}{" "}
+      {quickRelease && (
+        <QuickReleaseDialog
+          project={quickRelease.project}
+          nodes={quickReleaseNodes}
+          defaultNodeId={quickRelease.nodeId}
+          notify={notify}
+          onClose={() => setQuickRelease(null)}
+          onQueued={load}
+        />
       )}{" "}
       {selected && (
         <ProjectDetail
@@ -8693,6 +8787,7 @@ function OpenApiTokenSettings({ notify }) {
   const [busy, setBusy] = useState(false);
   const [secret, setSecret] = useState(null);
   const [confirm, setConfirm] = useState(null);
+  const [showGuide, setShowGuide] = useState(false);
   const [form, setForm] = useState({ name: "", expires: "365" });
   const load = () => api("/settings/open-api/tokens").then(setItems).catch((error) => notify(error.message, "error"));
   useEffect(load, []);
@@ -8745,7 +8840,7 @@ function OpenApiTokenSettings({ notify }) {
   return <>
     <div className="toolbar">
       <div><h2>开放接口</h2><p>为数灵应用工坊等可信系统创建部署凭证</p></div>
-      <button className="primary" onClick={() => setCreating(true)}><Plus /> 新增 Token</button>
+      <div className="actions"><button className="ghost" onClick={() => setShowGuide(true)}>对接说明</button><button className="primary" onClick={() => setCreating(true)}><Plus /> 新增 Token</button></div>
     </div>
     <div className="panel security-card security-encryption-card">
       <KeyRound /><div><h3>系统对系统的部署凭证</h3><p>Token 仅在新建或重置时显示一次。可选一年有效或永久有效，停用后立即失效。</p></div>
@@ -8755,6 +8850,18 @@ function OpenApiTokenSettings({ notify }) {
         {items.map((item) => <tr key={item.id}><td><b>{item.name}</b></td><td><code>{item.token_prefix}…</code></td><td><span className={`badge ${item.active ? "success" : "muted"}`}><i />{item.active ? "正常" : "已停用"}</span></td><td>{item.expires_at ? time(item.expires_at) : "永久有效"}</td><td>{item.last_used_at ? time(item.last_used_at) : "尚未使用"}</td><td><div className="open-api-token-actions"><button disabled={busy} onClick={() => toggle(item)}>{item.active ? "停用" : "启用"}</button><button disabled={busy} onClick={() => setConfirm({ kind: "rotate", item })}>重置</button><button className="danger-link" disabled={busy} onClick={() => setConfirm({ kind: "delete", item })}><Trash2 /> 删除</button></div></td></tr>)}
       </tbody></table></div>
     ) : <Empty icon={KeyRound} text="还没有开放接口 Token" />}
+    {showGuide && <Modal title="开放接口对接说明" onClose={() => setShowGuide(false)} wide>
+      <div className="open-api-guide">
+        <p>调用方只需保存两个配置：云舟地址与 Token。项目上传、拉取、分析、构建和发布都由云舟完成。</p>
+        <div><b>云舟地址</b><code>{window.location.origin}/api/open/v1</code></div>
+        <div><b>认证方式</b><code>Authorization: Bearer &lt;Token&gt;</code></div>
+        <section><h4>1. 上传 ZIP 源码并发起发布</h4><code>POST /deployments（multipart：external_project_id、project_name、source_archive）</code></section>
+        <section><h4>2. 查询任务状态</h4><code>GET /deployments/{'{task_id}'}</code></section>
+        <section><h4>3. 查询项目当前访问地址</h4><code>GET /projects/{'{external_project_id}'}</code></section>
+        <p className="quick-release-note">首次调用会创建或关联云舟项目；后续使用同一个 external_project_id，即可更新同一个项目。任务完成后返回访问地址与发布版本。</p>
+      </div>
+      <div className="modal-actions"><button className="primary" onClick={() => setShowGuide(false)}>知道了</button></div>
+    </Modal>}
     {creating && <Modal title="新增开放接口 Token" onClose={() => !busy && setCreating(false)}>
       <div className="form-grid"><Field label="名称" hint="例如：数灵应用工坊"><input autoFocus value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} placeholder="填写调用系统名称" /></Field><Field label="有效期"><select value={form.expires} onChange={(event) => setForm({ ...form, expires: event.target.value })}><option value="365">一年有效（推荐）</option><option value="never">永久有效</option></select></Field></div>
       <div className="modal-actions"><button className="ghost" disabled={busy} onClick={() => setCreating(false)}>取消</button><button className="primary" disabled={busy} onClick={create}>{busy && <LoaderCircle className="spin" />}创建 Token</button></div>
