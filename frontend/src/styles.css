@@ -677,6 +677,8 @@ tbody tr:last-child td {
 .quick-release-progress strong { margin-left: auto; color: #635bdb; font-variant-numeric: tabular-nums; }
 .quick-release-progress > span { display: block; height: 5px; margin: 10px 0 7px; overflow: hidden; border-radius: 99px; background: #ebeafd; }
 .quick-release-progress > span > i { display: block; height: 100%; border-radius: inherit; background: #6558e8; transition: width .35s ease; }
+.quick-release-progress > span > i.indeterminate { width: 34%; animation: quick-release-loading 1.2s ease-in-out infinite; }
+@keyframes quick-release-loading { 0% { transform: translateX(-110%); } 100% { transform: translateX(310%); } }
 .quick-release-progress small { color: #75809a; font-size: 12px; }
 .quick-release-progress.is-failed { border-color: #ffd6d8; background: #fffafa; }
 .quick-release-progress.is-failed svg, .quick-release-progress.is-failed strong { color: #df4e59; }

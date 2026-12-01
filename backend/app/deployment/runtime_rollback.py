@@ -51,14 +51,22 @@ def rollback_deployment_action(
     db.commit()
     current_stop_started = False
     try:
+        # Historical releases normally retain the same published application
+        # port. Docker cannot bind that port twice, so a "start candidate then
+        # stop current" rollback is impossible for those releases.  Stop the
+        # current runtime first, release its port, then validate the target;
+        # any failure below immediately starts the original release again.
+        # This deliberately trades a short switch-over interruption for a
+        # correct, recoverable rollback instead of a guaranteed port conflict.
+        current_stop_started = True
+        stop_output = stop_deployment(current, project, node, release_ports=True)
+        current.status, current.error = DeployStatus.stopped, None
+        db.commit()
         output = start_deployment(target, project, node, db)
         access = apply_gateway(target, project, node)
         verify_access(db, target.id, access)
-        # Commit before the independent stop path updates port reservations.
         db.commit()
-        current_stop_started = True
-        stop_output = stop_deployment(current, project, node, release_ports=True)
-        output += f"；原线上版本已安全停止：{stop_output}"
+        output += f"；原线上版本已停止并释放端口：{stop_output}"
     except Exception as exc:
         recovery_errors: list[str] = []
         try:
@@ -67,7 +75,18 @@ def rollback_deployment_action(
             recovery_errors.append(f"候选版本清理失败：{cleanup_exc}")
         try:
             if current_stop_started:
+                # Ensure the target has released any remapped port before the
+                # protected release reconciles its own historical port.
+                target = db.get(Deployment, item_id)
+                if target:
+                    target.status = DeployStatus.stopped
+                current = db.get(Deployment, current.id)
+                if current:
+                    current.status = DeployStatus.stopped
+                db.commit()
                 start_deployment(current, project, node, db)
+                current = db.get(Deployment, current.id)
+                current.status = DeployStatus.success
             restored_access = apply_gateway(current, project, node)
             verify_access(db, current.id, restored_access)
         except Exception as restore_exc:

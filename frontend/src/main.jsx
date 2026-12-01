@@ -186,7 +186,18 @@ function QuickReleaseDialog({ project, notify, onClose, onQueued, onProjectRefre
         const phase = analysis.phase || analysis.status || "queued";
         const analysisProgress = Math.max(5, Math.min(65, Number(analysis.progress || 5)));
         if (phase === "failed") return setProgress({ value: analysisProgress, label: "源码分析失败", failed: true });
-        if (phase !== "completed") return setProgress({ value: analysisProgress, label: `${projectSourceState(current).label} ${analysisProgress}%` });
+        if (phase !== "completed") {
+          // The analyser can report exact milestones for receiving source,
+          // but an upstream model does not expose a truthful token-level
+          // completion percentage.  Never present the entry milestone (65%)
+          // as though most of the AI work had already finished.
+          const awaitingModel = phase === "analyzing";
+          return setProgress({
+            value: awaitingModel ? 45 : analysisProgress,
+            label: awaitingModel ? "正在分析源码" : `${projectSourceState(current).label} ${analysisProgress}%`,
+            indeterminate: awaitingModel,
+          });
+        }
         const quickRelease = analysis.quick_release || {};
         const release = deployments.find((item) => item.id === quickRelease.deployment_id)
           || deployments.find((item) => ["queued", "running"].includes(item.status));
@@ -276,8 +287,8 @@ function QuickReleaseDialog({ project, notify, onClose, onQueued, onProjectRefre
       </div>
       {!tracking && <p className="quick-release-note">当前线上版本会持续运行，只有新版本验证通过才会切换。</p>}
       {tracking && <div className={`quick-release-progress${progress.failed ? " is-failed" : ""}${progress.done ? " is-done" : ""}`}>
-        <div><b>{progress.label}</b><strong>{progress.value}%</strong></div>
-        <span><i style={{ width: `${progress.value}%` }} /></span>
+        <div><b>{progress.label}</b><strong>{progress.indeterminate ? "处理中" : `${progress.value}%`}</strong></div>
+        <span><i className={progress.indeterminate ? "indeterminate" : ""} style={progress.indeterminate ? undefined : { width: `${progress.value}%` }} /></span>
         <small>可关闭窗口，任务会在后台继续。</small>
       </div>}
       {isUpload && !tracking && (
@@ -4218,13 +4229,6 @@ function ProjectDetail({
           数据资源 {projectRunningDataContainerCount > 0 && <em>{projectRunningDataContainerCount}</em>}
         </button>
         <button
-          className={tab === "source" ? "active" : ""}
-          onClick={() => setTab("source")}
-        >
-          <Code2 />
-          源码管理
-        </button>
-        <button
           className={tab === "deployments" ? "active" : ""}
           onClick={() => setTab("deployments")}
         >
@@ -4475,7 +4479,7 @@ function ProjectDetail({
               <span>{sourceIsBusy
                 ? "源码正在后台准备，完成后即可发布，无需停留在此页面"
                 : sourceFailed
-                  ? "请先到源码管理查看原因并重新分析"
+                  ? "请查看失败原因并通过“更新”重新上传或拉取源码"
                   : "选择服务器后创建一条新的发布记录"}</span>
             </div>
             {(sourceIsBusy || sourceFailed || sourceState.workspace_path) && (
@@ -4579,14 +4583,6 @@ function ProjectDetail({
           onRefresh={loadDataResources}
           notify={notify}
         />
-      ) : tab === "source" ? (
-        <ProjectSourceManager
-          project={project}
-          analysis={integrationAnalysis || project.source_analysis}
-          canEdit={canEdit}
-          notify={notify}
-          onDone={onUpdated}
-        />
       ) : (
         <div className="project-release-list">
           {deployments === null ? (
@@ -4669,7 +4665,7 @@ function ProjectDetail({
         <ConfirmDialog
           title="确认切换版本"
           text={`确定切换到版本 ${rollbackConfirm.release}？`}
-          description="平台会先校验并启动目标版本；健康检查和网关切换成功后，才停止当前线上应用。MySQL、Redis 与数据卷保持不动。任何步骤失败都会清理候选版本并保留当前线上版本。"
+          description="平台会短暂停止当前线上版本并释放端口，再启动和校验目标版本；失败时会自动恢复原版本。MySQL、Redis 与数据卷保持不动。"
           confirmText="确认切换"
           busy={busy}
           onClose={() => !busy && setRollbackConfirm(null)}
