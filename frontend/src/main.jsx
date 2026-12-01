@@ -143,19 +143,23 @@ function ConfirmDialog({
 function QuickReleaseDialog({ project, nodes, defaultNodeId, notify, onClose, onQueued }) {
   const isUpload = project.source_type === "upload";
   const [nodeId, setNodeId] = useState(defaultNodeId || nodes[0]?.id || "");
-  const [file, setFile] = useState(null);
+  const [files, setFiles] = useState([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const submit = async () => {
     if (!nodeId) return setError("请选择发布服务器");
-    if (isUpload && !file) return setError("请选择新版本源码压缩包");
+    if (isUpload && !files.length) return setError("请选择新版本源码");
     setBusy(true);
     setError("");
     try {
       if (isUpload) {
-        const data = new FormData();
-        data.append("files", file, file.name);
-        await api(`/projects/${project.id}/upload?append=false&finalize=true`, { method: "POST", body: data, retry: true });
+        const batchSize = 100;
+        const total = Math.ceil(files.length / batchSize);
+        for (let index = 0; index < total; index += 1) {
+          const data = new FormData();
+          for (const item of files.slice(index * batchSize, (index + 1) * batchSize)) data.append("files", item.file, item.path);
+          await api(`/projects/${project.id}/upload?append=${index > 0}&finalize=${index === total - 1}`, { method: "POST", body: data, retry: true });
+        }
       }
       const result = await api(`/projects/${project.id}/quick-release`, {
         method: "POST",
@@ -175,17 +179,25 @@ function QuickReleaseDialog({ project, nodes, defaultNodeId, notify, onClose, on
       <div className="quick-release-copy">
         <div className="quick-release-icon"><RefreshCw /></div>
         <div>
-          <h4>{isUpload ? "上传新源码并发布" : "拉取最新代码并发布"}</h4>
+          <h4>{isUpload ? "上传新版本源码并发布" : "拉取最新代码并发布"}</h4>
           <p>{isUpload ? "上传后平台会重新分析、构建和验证新版本。" : `将拉取 ${project.git_branch || "默认"} 分支，重新分析、构建和验证新版本。`}</p>
         </div>
       </div>
       <p className="quick-release-note">当前线上版本会持续运行，只有新版本验证通过才会切换。</p>
       {isUpload && (
-        <label className="quick-release-upload">
-          <FileArchive />
-          <span>{file ? file.name : "选择 ZIP 源码压缩包"}</span>
-          <input type="file" accept=".zip,application/zip" onChange={(event) => setFile(event.target.files?.[0] || null)} />
-        </label>
+        <div className="quick-release-source upload-zone">
+          <div className="upload-zone-icon"><Upload /></div>
+          <b>{files.length ? `已选择 ${files.length.toLocaleString()} 个文件` : "选择新版本源码"}</b>
+          <p>支持 ZIP、多个文件或整个文件夹；确认上传后原源码归档为历史版本。</p>
+          <div className="upload-zone-actions">
+            <label className="ghost"><FolderGit2 />选择文件夹
+              <input type="file" webkitdirectory="" directory="" multiple hidden onChange={(event) => setFiles([...event.target.files].map((file) => ({ file, path: file.webkitRelativePath || file.name })))} />
+            </label>
+            <label className="ghost"><FileArchive />选择文件 / ZIP
+              <input type="file" multiple hidden onChange={(event) => setFiles([...event.target.files].map((file) => ({ file, path: file.name })))} />
+            </label>
+          </div>
+        </div>
       )}
       <label className="field quick-release-node">
         <span>发布服务器</span>
@@ -196,7 +208,7 @@ function QuickReleaseDialog({ project, nodes, defaultNodeId, notify, onClose, on
       {error && <div className="form-error">{error}</div>}
       <div className="modal-actions">
         <button className="ghost" disabled={busy} onClick={onClose}>取消</button>
-        <button className="primary" disabled={busy || !nodeId || (isUpload && !file)} onClick={submit}>
+        <button className="primary" disabled={busy || !nodeId || (isUpload && !files.length)} onClick={submit}>
           {busy && <LoaderCircle className="spin" />}
           {isUpload ? "上传并发布" : "拉取并发布"}
         </button>
