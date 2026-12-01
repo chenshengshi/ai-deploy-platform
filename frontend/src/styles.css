@@ -686,10 +686,11 @@ tbody tr:last-child td {
 .quick-release-progress.is-done { border-color: #cdeede; background: #f8fffb; }
 .quick-release-progress.is-done svg, .quick-release-progress.is-done strong { color: #15966c; }
 .quick-release-progress.is-done > span > i { background: #18a979; }
-.quick-release-source { margin-top: 14px; border: 1px dashed #bdb8ff; border-radius: 11px; padding: 20px; text-align: center; background: #fbfbff; }
-.quick-release-source.is-dragging { border-color: #6558e8; border-style: solid; background: #f1f0ff; box-shadow: inset 0 0 0 2px #e1dfff; }
-.quick-release-source b { display: block; margin: 7px 0 3px; color: #263149; }
-.quick-release-source p { margin: 0 0 12px; color: #7a8497; font-size: 12px; }
+.source-picker { display: block; padding: 30px 24px; border: 1px dashed #b9c1d0; border-radius: 13px; text-align: center; background: linear-gradient(180deg, #fcfcff, #f9faff); transition: .15s ease; }
+.source-picker.is-compact { margin: 14px 1px 0; padding: 20px; border-color: #bdb8ff; border-radius: 11px; background: #fbfbff; }
+.source-picker.is-dragging { border-color: #635bff; border-style: solid; background: #f1f0ff; box-shadow: inset 0 0 0 2px #e1dfff, 0 0 0 4px #635bff12; }
+.source-picker b { display: block; margin: 7px 0 3px; color: #263149; }
+.source-picker p { margin: 0 0 12px; color: #7a8497; font-size: 12px; }
 .quick-release-node { margin-top: 14px; }
 .open-api-guide { display: grid; gap: 12px; color: #657187; font-size: 13px; line-height: 1.55; }
 .open-api-guide > p { margin: 0; }

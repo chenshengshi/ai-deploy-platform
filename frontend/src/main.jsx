@@ -50,6 +50,7 @@ import { api, logout, token } from "./api";
 import Login, { BrandLogo } from "./components/Login";
 import Modal from "./components/Modal";
 import { Badge, Empty, Field, PortInput, Toast, statusText } from "./components/Primitives";
+import SourcePicker, { readDroppedSourceFiles } from "./components/SourcePicker";
 import { projectAnalysisFacts, projectCardState, projectSourceState } from "./projectState";
 import { formatElapsed, stripTerminalAnsi, time, validPort, withVisitPath } from "./formatters";
 import "./styles.css";
@@ -140,33 +141,11 @@ function ConfirmDialog({
   );
 }
 
-async function readDroppedSourceFiles(dataTransfer) {
-  const entries = [...(dataTransfer?.items || [])].map((item) => item.webkitGetAsEntry?.()).filter(Boolean);
-  const fallback = [...(dataTransfer?.files || [])].map((file) => ({ file, path: file.webkitRelativePath || file.name }));
-  if (!entries.length) return fallback;
-  const readDirectory = (entry) => new Promise((resolve, reject) => {
-    const reader = entry.createReader(), all = [];
-    const next = () => reader.readEntries((batch) => {
-      if (!batch.length) resolve(all);
-      else { all.push(...batch); next(); }
-    }, reject);
-    next();
-  });
-  const visit = async (entry, prefix = "") => {
-    const path = prefix ? `${prefix}/${entry.name}` : entry.name;
-    if (entry.isFile) return new Promise((resolve, reject) => entry.file((file) => resolve([{ file, path }]), reject));
-    const children = await readDirectory(entry);
-    return (await Promise.all(children.map((child) => visit(child, path)))).flat();
-  };
-  return (await Promise.all(entries.map((entry) => visit(entry)))).flat();
-}
-
 function QuickReleaseDialog({ project, notify, onClose, onQueued, onProjectRefresh, initialTracking = false }) {
   const isUpload = project.source_type === "upload";
   const [files, setFiles] = useState([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [dragging, setDragging] = useState(false);
   // Reopening “更新” while this project already has an active revision must
   // resume that one task instead of presenting a second upload form.
   const [tracking, setTracking] = useState(initialTracking);
@@ -214,39 +193,6 @@ function QuickReleaseDialog({ project, notify, onClose, onQueued, onProjectRefre
     const timer = setInterval(refresh, 2000);
     return () => { stopped = true; clearInterval(timer); };
   }, [tracking, project.id]);
-  const readDroppedEntries = async (items) => {
-    const entries = [...items].map((item) => item.webkitGetAsEntry?.()).filter(Boolean);
-    if (!entries.length) return [];
-    const readEntry = (entry, prefix = "") => new Promise((resolve) => {
-      if (entry.isFile) {
-        entry.file((file) => resolve([{ file, path: `${prefix}${file.name}` }]));
-        return;
-      }
-      const reader = entry.createReader();
-      const children = [];
-      const readBatch = () => reader.readEntries(async (batch) => {
-        if (batch.length) {
-          children.push(...batch);
-          readBatch();
-          return;
-        }
-        const nested = await Promise.all(children.map((child) => readEntry(child, `${prefix}${entry.name}/`)));
-        resolve(nested.flat());
-      });
-      readBatch();
-    });
-    return (await Promise.all(entries.map((entry) => readEntry(entry)))).flat();
-  };
-  const acceptDrop = async (event) => {
-    event.preventDefault();
-    setDragging(false);
-    const dropped = await readDroppedEntries(event.dataTransfer.items);
-    const fallback = [...event.dataTransfer.files].map((file) => ({ file, path: file.webkitRelativePath || file.name }));
-    const nextFiles = dropped.length ? dropped : fallback;
-    if (!nextFiles.length) return;
-    setFiles(nextFiles);
-    setError("");
-  };
   const submit = async () => {
     if (isUpload && !files.length) return setError("请选择新版本源码");
     setBusy(true);
@@ -291,27 +237,14 @@ function QuickReleaseDialog({ project, notify, onClose, onQueued, onProjectRefre
         <span><i className={progress.indeterminate ? "indeterminate" : ""} style={progress.indeterminate ? undefined : { width: `${progress.value}%` }} /></span>
         <small>可关闭窗口，任务会在后台继续。</small>
       </div>}
-      {isUpload && !tracking && (
-        <div
-          className={`quick-release-source upload-zone${dragging ? " is-dragging" : ""}`}
-          onDragEnter={(event) => { event.preventDefault(); setDragging(true); }}
-          onDragOver={(event) => event.preventDefault()}
-          onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setDragging(false); }}
-          onDrop={acceptDrop}
-        >
-          <div className="upload-zone-icon"><Upload /></div>
-          <b>{files.length ? `已选择 ${files.length.toLocaleString()} 个文件` : dragging ? "松开即可加入源码" : "拖入新版本源码"}</b>
-          <p>支持 ZIP、多个文件或整个文件夹；确认上传后原源码归档为历史版本。</p>
-          <div className="upload-zone-actions">
-            <label className="ghost"><FolderGit2 />选择文件夹
-              <input type="file" webkitdirectory="" directory="" multiple hidden onChange={(event) => setFiles([...event.target.files].map((file) => ({ file, path: file.webkitRelativePath || file.name })))} />
-            </label>
-            <label className="ghost"><FileArchive />选择文件 / ZIP
-              <input type="file" multiple hidden onChange={(event) => setFiles([...event.target.files].map((file) => ({ file, path: file.name })))} />
-            </label>
-          </div>
-        </div>
-      )}
+      {isUpload && !tracking && <SourcePicker
+        files={files}
+        onChange={(nextFiles) => { setFiles(nextFiles); setError(""); }}
+        compact
+        className="quick-release-source"
+        idleLabel="拖入新版本源码"
+        description="支持 ZIP、多个文件或整个文件夹；确认上传后原源码归档为历史版本。"
+      />}
       {error && <div className="form-error">{error}</div>}
       <div className="modal-actions">
         <button className="ghost" disabled={busy} onClick={onClose}>{tracking ? "关闭" : "取消"}</button>
@@ -2363,80 +2296,6 @@ function ProjectModal({ onClose, onDone, onBackground, onWorkflowStart, onProgre
     ...current,
     git_repositories: current.git_repositories.filter((_, rowIndex) => rowIndex !== index),
   }));
-  const readEntry = (entry) =>
-    new Promise((resolve, reject) => entry.file(resolve, reject));
-  const readDir = (entry) =>
-    new Promise((resolve, reject) => {
-      const reader = entry.createReader(),
-        all = [];
-      const next = () =>
-        reader.readEntries((batch) => {
-          if (!batch.length) resolve(all);
-          else {
-            all.push(...batch);
-            next();
-          }
-        }, reject);
-      next();
-    });
-  const walk = async (entry, prefix = "") => {
-    const path = prefix ? `${prefix}/${entry.name}` : entry.name;
-    if (entry.isFile) return [{ file: await readEntry(entry), path }];
-    const children = await readDir(entry),
-      out = [];
-    for (const child of children) out.push(...(await walk(child, path)));
-    return out;
-  };
-  const acceptEntries = async (entries) => {
-    const out = [];
-    for (const entry of entries) out.push(...(await walk(entry)));
-    setFiles(out);
-    const root = entries[0]?.name?.replace(/\.[^.]+$/, "") || "新项目";
-    setForm((x) => ({
-      ...x,
-      name: x.name || root,
-      slug: x.slug || slugify(root),
-    }));
-  };
-  const dropFolder = async (e) => {
-    e.preventDefault();
-    setErr("");
-    try {
-      await acceptEntries(
-        [...e.dataTransfer.items]
-          .map((x) => x.webkitGetAsEntry?.())
-          .filter(Boolean),
-      );
-    } catch (x) {
-      setErr(`读取文件夹失败：${x.message}`);
-    }
-  };
-  const selectFiles = (e) => {
-    const selected = [...e.target.files].map((file) => ({
-      file,
-      path: file.name,
-    }));
-    setFiles(selected);
-    const root = selected[0]?.file?.name?.replace(/\.[^.]+$/, "") || "新项目";
-    setForm((x) => ({
-      ...x,
-      name: x.name || root,
-      slug: x.slug || slugify(root),
-    }));
-  };
-  const selectFolder = (e) => {
-    const selected = [...e.target.files].map((file) => ({
-      file,
-      path: file.webkitRelativePath || file.name,
-    }));
-    setFiles(selected);
-    const root = selected[0]?.path?.split("/")[0] || "新项目";
-    setForm((x) => ({
-      ...x,
-      name: x.name || root,
-      slug: x.slug || slugify(root),
-    }));
-  };
   const testGit = async () => {
     setGitTesting(true);
     setGitTest(null);
@@ -2641,53 +2500,18 @@ function ProjectModal({ onClose, onDone, onBackground, onWorkflowStart, onProgre
           </button>
         </div>
         {form.source_type === "upload" ? (
-          <div
-            className="upload-row folder-drop quick-upload whole-drop"
-            onDragOver={(e) => {
-              e.preventDefault();
-              e.currentTarget.classList.add("dragging");
+          <SourcePicker
+            files={files}
+            className="quick-upload"
+            idleLabel="拖入源码文件或整个文件夹"
+            selectedLabel={`已选择 ${form.name || "未命名项目"}`}
+            description={files.length ? `共 ${files.length.toLocaleString()} 个文件，目录结构将完整保留` : "支持 ZIP、多个文件或整个文件夹"}
+            onChange={(nextFiles) => {
+              setFiles(nextFiles);
+              const root = nextFiles[0]?.path?.split("/")[0]?.replace(/\.[^.]+$/, "") || "新项目";
+              setForm((current) => ({ ...current, name: current.name || root, slug: current.slug || slugify(root) }));
             }}
-            onDragLeave={(e) => e.currentTarget.classList.remove("dragging")}
-            onDrop={(e) => {
-              e.currentTarget.classList.remove("dragging");
-              dropFolder(e);
-            }}
-          >
-            <div className="upload-zone">
-              <div className="upload-zone-icon">
-                <Upload />
-              </div>
-              <b>
-                {files.length
-                  ? `已选择 ${form.name || "未命名项目"}`
-                  : "拖入源码文件或整个文件夹"}
-              </b>
-              <p>
-                {files.length
-                  ? `共 ${files.length.toLocaleString()} 个文件，目录结构将完整保留`
-                  : "可将内容拖到这个区域任意位置，也可以点击下方按钮选择"}
-              </p>
-              <div className="upload-zone-actions">
-                <label className="ghost">
-                  <FolderGit2 />
-                  选择文件夹
-                  <input
-                    type="file"
-                    webkitdirectory=""
-                    directory=""
-                    multiple
-                    hidden
-                    onChange={selectFolder}
-                  />
-                </label>
-                <label className="ghost">
-                  <FileArchive />
-                  选择文件 / ZIP
-                  <input type="file" multiple hidden onChange={selectFiles} />
-                </label>
-              </div>
-            </div>
-          </div>
+          />
         ) : (
           <div className="form-grid one compact">
             <Field label="Git 仓库地址">
