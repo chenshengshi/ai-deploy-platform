@@ -243,7 +243,9 @@ function QuickReleaseDialog({ project, notify, onClose, onQueued, onProjectRefre
   return (
     <Modal title={tracking ? "正在更新版本" : "更新版本"} onClose={busy ? undefined : onClose}>
       <div className="quick-release-copy">
-        <div className="quick-release-icon"><RefreshCw /></div>
+        <div className="quick-release-icon">
+          <RefreshCw className={tracking && !progress.failed && !progress.done ? "spin" : ""} />
+        </div>
         <div>
           <h4>{tracking ? project.name : isUpload ? "上传新版本源码并发布" : "拉取最新代码并发布"}</h4>
           <p>{tracking ? "新版本正在后台处理。" : isUpload ? "上传后平台会重新分析、构建和验证新版本。" : `将拉取 ${project.git_branch || "默认"} 分支，重新分析、构建和验证新版本。`}</p>
