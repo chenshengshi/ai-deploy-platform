@@ -748,6 +748,8 @@ tbody tr:last-child td {
 .registry-name { display: grid; gap: 4px; }
 .registry-name b { color: #182230; }
 .registry-name small, .registry-count { color: var(--muted); }
+.registry-meta { display: inline-flex; align-items: center; justify-content: flex-end; gap: 10px; min-width: 0; }
+.registry-meta .registry-source { white-space: nowrap; }
 .registry-tags { display: grid; gap: 8px; margin-top: 18px; }
 .registry-detail-intro { display: flex; align-items: center; gap: 12px; margin: 18px 22px 4px; padding: 14px 16px; border-radius: 12px; background: #f7f7ff; }
 .registry-detail-intro > div:last-child { display: grid; gap: 4px; }

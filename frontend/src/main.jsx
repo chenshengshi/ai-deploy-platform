@@ -146,6 +146,36 @@ function QuickReleaseDialog({ project, notify, onClose, onQueued }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [dragging, setDragging] = useState(false);
+  const [tracking, setTracking] = useState(false);
+  const [progress, setProgress] = useState({ value: 5, label: "正在后台分析源码" });
+  useEffect(() => {
+    if (!tracking) return undefined;
+    let stopped = false;
+    const refresh = async () => {
+      try {
+        const [current, deployments] = await Promise.all([api(`/projects/${project.id}`), api(`/deployments?project_id=${project.id}`)]);
+        if (stopped) return;
+        const analysis = current.source_analysis || {};
+        const phase = analysis.phase || analysis.status || "queued";
+        const analysisProgress = Math.max(5, Math.min(65, Number(analysis.progress || 5)));
+        if (phase === "failed") return setProgress({ value: analysisProgress, label: "源码分析失败", failed: true });
+        if (phase !== "completed") return setProgress({ value: analysisProgress, label: `${projectSourceState(current).label} ${analysisProgress}%` });
+        const quickRelease = analysis.quick_release || {};
+        const release = deployments.find((item) => item.id === quickRelease.deployment_id)
+          || deployments.find((item) => ["queued", "running"].includes(item.status));
+        if (!release) return setProgress({ value: 70, label: "分析完成，正在创建发布任务" });
+        if (release.status === "failed") return setProgress({ value: 75, label: "新版本发布失败", failed: true });
+        if (release.status === "success") return setProgress({ value: 100, label: "新版本已验证并切换完成", done: true });
+        const deploymentProgress = Math.max(0, Math.min(100, Number(release.progress || 0)));
+        setProgress({ value: Math.max(70, Math.round(70 + deploymentProgress * 0.28)), label: release.status === "queued" ? "正在等待发布" : `正在构建和验证 ${deploymentProgress}%` });
+      } catch {
+        // Keep the last known state when a short-lived refresh request fails.
+      }
+    };
+    refresh();
+    const timer = setInterval(refresh, 2000);
+    return () => { stopped = true; clearInterval(timer); };
+  }, [tracking, project.id]);
   const readDroppedEntries = async (items) => {
     const entries = [...items].map((item) => item.webkitGetAsEntry?.()).filter(Boolean);
     if (!entries.length) return [];
@@ -199,7 +229,7 @@ function QuickReleaseDialog({ project, notify, onClose, onQueued }) {
       });
       notify?.("新版本正在后台分析，完成后会自动发布。", "success", 5000);
       onQueued?.(project);
-      onClose();
+      setTracking(true);
     } catch (e) {
       setError(e.message || "更新版本未能启动");
     } finally {
@@ -207,16 +237,21 @@ function QuickReleaseDialog({ project, notify, onClose, onQueued }) {
     }
   };
   return (
-    <Modal title="更新版本" onClose={busy ? undefined : onClose}>
+    <Modal title={tracking ? "正在更新版本" : "更新版本"} onClose={busy ? undefined : onClose}>
       <div className="quick-release-copy">
         <div className="quick-release-icon"><RefreshCw /></div>
         <div>
-          <h4>{isUpload ? "上传新版本源码并发布" : "拉取最新代码并发布"}</h4>
-          <p>{isUpload ? "上传后平台会重新分析、构建和验证新版本。" : `将拉取 ${project.git_branch || "默认"} 分支，重新分析、构建和验证新版本。`}</p>
+          <h4>{tracking ? project.name : isUpload ? "上传新版本源码并发布" : "拉取最新代码并发布"}</h4>
+          <p>{tracking ? "新版本正在后台处理。" : isUpload ? "上传后平台会重新分析、构建和验证新版本。" : `将拉取 ${project.git_branch || "默认"} 分支，重新分析、构建和验证新版本。`}</p>
         </div>
       </div>
-      <p className="quick-release-note">当前线上版本会持续运行，只有新版本验证通过才会切换。</p>
-      {isUpload && (
+      {!tracking && <p className="quick-release-note">当前线上版本会持续运行，只有新版本验证通过才会切换。</p>}
+      {tracking && <div className={`quick-release-progress${progress.failed ? " is-failed" : ""}${progress.done ? " is-done" : ""}`}>
+        <div><b>{progress.label}</b><strong>{progress.value}%</strong></div>
+        <span><i style={{ width: `${progress.value}%` }} /></span>
+        <small>可关闭窗口，任务会在后台继续。</small>
+      </div>}
+      {isUpload && !tracking && (
         <div
           className={`quick-release-source upload-zone${dragging ? " is-dragging" : ""}`}
           onDragEnter={(event) => { event.preventDefault(); setDragging(true); }}
@@ -239,66 +274,16 @@ function QuickReleaseDialog({ project, notify, onClose, onQueued }) {
       )}
       {error && <div className="form-error">{error}</div>}
       <div className="modal-actions">
-        <button className="ghost" disabled={busy} onClick={onClose}>取消</button>
-        <button className="primary" disabled={busy || (isUpload && !files.length)} onClick={submit}>
+        <button className="ghost" disabled={busy} onClick={onClose}>{tracking ? "关闭" : "取消"}</button>
+        {!tracking && <button className="primary" disabled={busy || (isUpload && !files.length)} onClick={submit}>
           {busy && <LoaderCircle className="spin" />}
           {isUpload ? "上传并发布" : "拉取并发布"}
-        </button>
+        </button>}
       </div>
     </Modal>
   );
 }
 
-function QuickReleaseProgressDialog({ project, onClose }) {
-  const [progress, setProgress] = useState({ value: 5, label: "正在后台分析源码" });
-  useEffect(() => {
-    let stopped = false;
-    const refresh = async () => {
-      try {
-        const [current, deployments] = await Promise.all([
-          api(`/projects/${project.id}`),
-          api(`/deployments?project_id=${project.id}`),
-        ]);
-        if (stopped) return;
-        const analysis = current.source_analysis || {};
-        const phase = analysis.phase || analysis.status || "queued";
-        const analysisProgress = Math.max(5, Math.min(65, Number(analysis.progress || 5)));
-        if (phase === "failed") return setProgress({ value: analysisProgress, label: "源码分析失败", failed: true });
-        if (phase !== "completed") return setProgress({ value: analysisProgress, label: `${projectSourceState(current).label} ${analysisProgress}%` });
-        const quickRelease = analysis.quick_release || {};
-        const release = deployments.find((item) => item.id === quickRelease.deployment_id)
-          || deployments.find((item) => ["queued", "running"].includes(item.status));
-        if (!release) return setProgress({ value: 70, label: "分析完成，正在创建发布任务" });
-        if (release.status === "failed") return setProgress({ value: 75, label: "新版本发布失败", failed: true });
-        if (release.status === "success") return setProgress({ value: 100, label: "新版本已验证并切换完成", done: true });
-        const deploymentProgress = Math.max(0, Math.min(100, Number(release.progress || 0)));
-        setProgress({
-          value: Math.max(70, Math.round(70 + deploymentProgress * 0.28)),
-          label: release.status === "queued" ? "正在等待发布" : `正在构建和验证 ${deploymentProgress}%`,
-        });
-      } catch {
-        // Keep the last known state when a short-lived refresh request fails.
-      }
-    };
-    refresh();
-    const timer = setInterval(refresh, 2000);
-    return () => { stopped = true; clearInterval(timer); };
-  }, [project.id]);
-  return (
-    <Modal title="正在更新版本" onClose={onClose}>
-      <div className="quick-release-copy">
-        <div className="quick-release-icon"><RefreshCw className={progress.done || progress.failed ? "" : "spin"} /></div>
-        <div><h4>{project.name}</h4><p>新版本正在后台处理。</p></div>
-      </div>
-      <div className={`quick-release-progress${progress.failed ? " is-failed" : ""}${progress.done ? " is-done" : ""}`}>
-        <div><b>{progress.label}</b><strong>{progress.value}%</strong></div>
-        <span><i style={{ width: `${progress.value}%` }} /></span>
-        <small>可关闭窗口，任务会在后台继续。</small>
-      </div>
-      <div className="modal-actions"><button className="primary" onClick={onClose}>关闭</button></div>
-    </Modal>
-  );
-}
 function DeleteDeploymentDialog({ item, busy, onConfirm, onClose }) {
   const [preview, setPreview] = useState(null),
     [error, setError] = useState("");
@@ -1945,7 +1930,6 @@ function Projects({ me }) {
     [selected, setSelected] = useState(null),
     [selectedDeployment, setSelectedDeployment] = useState(null),
     [quickRelease, setQuickRelease] = useState(null),
-    [quickReleaseProgress, setQuickReleaseProgress] = useState(null),
     [detailRevision, setDetailRevision] = useState(0),
     [domainFor, setDomainFor] = useState(null),
     [startingIds, setStartingIds] = useState(() => new Set()),
@@ -2153,13 +2137,9 @@ function Projects({ me }) {
           project={quickRelease.project}
           notify={notify}
           onClose={() => setQuickRelease(null)}
-          onQueued={(queuedProject) => {
-            setQuickReleaseProgress(queuedProject);
-            load();
-          }}
+          onQueued={load}
         />
       )}{" "}
-      {quickReleaseProgress && <QuickReleaseProgressDialog project={quickReleaseProgress} onClose={() => setQuickReleaseProgress(null)} />}{" "}
       {selected && (
         <ProjectDetail
           project={selected}
@@ -7962,8 +7942,8 @@ function ImageRepository({ me }) {
             });
           }} />}
           <span className="registry-icon"><Boxes /></span>
-          <span className="registry-name"><b>{group.slug}</b><small>{group.name}</small>{group.external_source_name && <em className="registry-source">来源：{group.external_source_name}</em>}</span>
-          <span className="registry-count">{group.repositories.length} 个服务 · {group.tag_count} 个版本</span><ChevronRight />
+          <span className="registry-name"><b>{group.slug}</b><small>{group.name}</small></span>
+          <span className="registry-meta">{group.external_source_name && <em className="registry-source">来源：{group.external_source_name}</em>}<span className="registry-count">{group.repositories.length} 个服务 · {group.tag_count} 个版本</span></span><ChevronRight />
         </div>)}
         {!loading && !projectGroups.length && <Empty icon={Boxes} text="仓库还是空的，项目构建成功后镜像会自动入库" />}
         {loading && <div className="center"><LoaderCircle className="spin" /></div>}
