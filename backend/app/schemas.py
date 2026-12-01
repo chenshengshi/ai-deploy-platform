@@ -296,7 +296,10 @@ class DeployIn(BaseModel):
 class QuickReleaseIn(BaseModel):
     """Request a safe source refresh followed by an ordinary release."""
 
-    node_id: str
+    # Version updates always stay on the first successful release node.  Keep
+    # this optional only for projects without a release history (internal API
+    # compatibility); the regular UI never supplies a server choice.
+    node_id: str | None = None
 
 
 class QuickReleaseOut(BaseModel):

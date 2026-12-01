@@ -140,14 +140,12 @@ function ConfirmDialog({
   );
 }
 
-function QuickReleaseDialog({ project, nodes, defaultNodeId, notify, onClose, onQueued }) {
+function QuickReleaseDialog({ project, notify, onClose, onQueued }) {
   const isUpload = project.source_type === "upload";
-  const [nodeId, setNodeId] = useState(defaultNodeId || nodes[0]?.id || "");
   const [files, setFiles] = useState([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const submit = async () => {
-    if (!nodeId) return setError("请选择发布服务器");
     if (isUpload && !files.length) return setError("请选择新版本源码");
     setBusy(true);
     setError("");
@@ -163,7 +161,7 @@ function QuickReleaseDialog({ project, nodes, defaultNodeId, notify, onClose, on
       }
       const result = await api(`/projects/${project.id}/quick-release`, {
         method: "POST",
-        body: JSON.stringify({ node_id: nodeId }),
+        body: JSON.stringify({}),
       });
       notify?.(result.summary, "success", 7000);
       onQueued?.();
@@ -199,16 +197,10 @@ function QuickReleaseDialog({ project, nodes, defaultNodeId, notify, onClose, on
           </div>
         </div>
       )}
-      <label className="field quick-release-node">
-        <span>发布服务器</span>
-        <select value={nodeId} onChange={(event) => setNodeId(event.target.value)}>
-          {nodes.map((node) => <option key={node.id} value={node.id}>{node.name} · {node.host}</option>)}
-        </select>
-      </label>
       {error && <div className="form-error">{error}</div>}
       <div className="modal-actions">
         <button className="ghost" disabled={busy} onClick={onClose}>取消</button>
-        <button className="primary" disabled={busy || !nodeId || (isUpload && !files.length)} onClick={submit}>
+        <button className="primary" disabled={busy || (isUpload && !files.length)} onClick={submit}>
           {busy && <LoaderCircle className="spin" />}
           {isUpload ? "上传并发布" : "拉取并发布"}
         </button>
@@ -1862,7 +1854,6 @@ function Projects({ me }) {
     [selected, setSelected] = useState(null),
     [selectedDeployment, setSelectedDeployment] = useState(null),
     [quickRelease, setQuickRelease] = useState(null),
-    [quickReleaseNodes, setQuickReleaseNodes] = useState([]),
     [detailRevision, setDetailRevision] = useState(0),
     [domainFor, setDomainFor] = useState(null),
     [startingIds, setStartingIds] = useState(() => new Set()),
@@ -1901,17 +1892,10 @@ function Projects({ me }) {
     notify("项目已创建，正在后台准备和分析源码", "success", 6000);
     load();
   };
-  const openQuickRelease = async (project, state, event) => {
+  const openQuickRelease = (project, state, event) => {
     event.stopPropagation();
-    try {
-      const nodes = await api("/nodes");
-      const available = nodes.filter((node) => node.enabled && node.last_status !== "offline");
-      if (!available.length) throw new Error("没有可用的发布服务器");
-      setQuickReleaseNodes(available);
-      setQuickRelease({ project, nodeId: state.deployment?.node_id || available[0].id });
-    } catch (error) {
-      notify(error.message || "无法读取可用服务器", "error", 6000);
-    }
+    if (!state.deployment) return notify("项目尚未完成首次发布，请先从项目详情完成首次部署", "error", 6000);
+    setQuickRelease({ project });
   };
   const projectStates = items.map((project) => ({ project, state: projectCardState(project, deployments, startingIds) }));
   const filterGroup = (kind) => kind === "online" ? "online" : kind === "stopped" ? "stopped" : kind === "error" ? "error" : "pending";
@@ -2033,7 +2017,7 @@ function Projects({ me }) {
                       {state.secondaryAction}
                     </button>
                   )}
-                  {me.role !== "viewer" && (
+                  {me.role !== "viewer" && state.deployment && (
                     <button className="ghost compact update-version-button" onClick={(event) => openQuickRelease(x, state, event)}>
                       <RefreshCw />更新
                     </button>
@@ -2074,8 +2058,6 @@ function Projects({ me }) {
       {quickRelease && (
         <QuickReleaseDialog
           project={quickRelease.project}
-          nodes={quickReleaseNodes}
-          defaultNodeId={quickRelease.nodeId}
           notify={notify}
           onClose={() => setQuickRelease(null)}
           onQueued={load}

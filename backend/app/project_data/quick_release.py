@@ -11,11 +11,12 @@ import json
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..auth import require
 from ..database import SessionLocal, get_db
-from ..models import Node, Project, Role, SourceType, User
+from ..models import DeployStatus, Deployment, Node, Project, Role, SourceType, User
 from ..schemas import DeployIn, QuickReleaseIn, QuickReleaseOut
 from .analysis_worker import run_project_integration_analysis
 
@@ -70,15 +71,25 @@ def run_project_quick_release(item_id: str, user_id: str, node_id: str) -> None:
 @router.post("/api/projects/{item_id}/quick-release", response_model=QuickReleaseOut)
 def queue_project_quick_release(
     item_id: str,
-    body: QuickReleaseIn,
     tasks: BackgroundTasks,
     db: Session = Depends(get_db),
     user: User = Depends(require(Role.admin, Role.deployer)),
+    body: QuickReleaseIn = QuickReleaseIn(),
 ):
     project = db.get(Project, item_id)
-    node = db.get(Node, body.node_id)
-    if not project or not node:
-        raise HTTPException(404, "项目或目标服务器不存在")
+    if not project:
+        raise HTTPException(404, "项目不存在")
+    # A version update is not migration. Always reuse the server that first
+    # proved this project deployable, so existing managed data remains in
+    # place and no accidental cross-node data copy can happen.
+    first_success = db.scalar(select(Deployment).where(
+        Deployment.project_id == project.id,
+        Deployment.status == DeployStatus.success,
+    ).order_by(Deployment.created_at.asc()).limit(1))
+    target_node_id = first_success.node_id if first_success else body.node_id
+    node = db.get(Node, target_node_id) if target_node_id else None
+    if not node:
+        raise HTTPException(409, "项目尚未完成首次发布，请先从项目详情选择服务器完成首次部署")
     if project.source_type == SourceType.upload and not project.source_path:
         raise HTTPException(409, "请先上传新版本源码，再开始发布")
     state = project.source_analysis or {}
