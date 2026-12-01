@@ -140,14 +140,16 @@ function ConfirmDialog({
   );
 }
 
-function QuickReleaseDialog({ project, notify, onClose, onQueued, onProjectRefresh }) {
+function QuickReleaseDialog({ project, notify, onClose, onQueued, onProjectRefresh, initialTracking = false }) {
   const isUpload = project.source_type === "upload";
   const [files, setFiles] = useState([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [dragging, setDragging] = useState(false);
-  const [tracking, setTracking] = useState(false);
-  const [progress, setProgress] = useState({ value: 5, label: "正在后台分析源码" });
+  // Reopening “更新” while this project already has an active revision must
+  // resume that one task instead of presenting a second upload form.
+  const [tracking, setTracking] = useState(initialTracking);
+  const [progress, setProgress] = useState({ value: 5, label: initialTracking ? "正在读取更新进度" : "正在后台分析源码" });
   useEffect(() => {
     if (!tracking) return undefined;
     let stopped = false;
@@ -1977,7 +1979,10 @@ function Projects({ me }) {
   const openQuickRelease = (project, state, event) => {
     event.stopPropagation();
     if (!state.deployment) return notify("项目尚未完成首次发布，请先从项目详情完成首次部署", "error", 6000);
-    setQuickRelease({ project });
+    setQuickRelease({
+      project,
+      active: state.secondaryKind === "working" || state.kind === "working",
+    });
   };
   const projectStates = items.map((project) => ({ project, state: projectCardState(project, deployments, startingIds) }));
   const filterGroup = (kind) => kind === "online" ? "online" : kind === "stopped" ? "stopped" : kind === "error" ? "error" : "pending";
@@ -2145,6 +2150,7 @@ function Projects({ me }) {
           onClose={() => setQuickRelease(null)}
           onQueued={load}
           onProjectRefresh={(current) => setItems((existing) => existing.map((item) => item.id === current.id ? current : item))}
+          initialTracking={quickRelease.active}
         />
       )}{" "}
       {selected && (
