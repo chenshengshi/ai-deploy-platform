@@ -8,6 +8,7 @@ deployment implementation.  A running release is never overwritten here.
 from __future__ import annotations
 
 import json
+import time
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
@@ -23,9 +24,8 @@ from .analysis_worker import run_project_integration_analysis
 router = APIRouter()
 
 
-def run_project_quick_release(item_id: str, user_id: str, node_id: str) -> None:
-    """Analyse the refreshed source, then enqueue the standard deployment."""
-    run_project_integration_analysis(item_id, user_id)
+def enqueue_project_release(item_id: str, user_id: str, node_id: str) -> None:
+    """Create the normal deployment after source analysis has succeeded."""
     with SessionLocal() as db:
         project = db.get(Project, item_id)
         user = db.get(User, user_id)
@@ -68,6 +68,50 @@ def run_project_quick_release(item_id: str, user_id: str, node_id: str) -> None:
             db.commit()
 
 
+def mark_quick_release_failed(item_id: str, node_id: str, message: str) -> None:
+    with SessionLocal() as db:
+        project = db.get(Project, item_id)
+        if not project:
+            return
+        result = project.source_analysis or {}
+        result["quick_release"] = {
+            "status": "failed",
+            "node_id": node_id,
+            "error": message[:500],
+            "summary": "源码分析未通过，新版本未发布；当前线上版本未受影响。",
+            "finished_at": datetime.now(timezone.utc).isoformat(),
+        }
+        project.integration_analysis_json = json.dumps(result, ensure_ascii=False)
+        db.commit()
+
+
+def run_project_quick_release(item_id: str, user_id: str, node_id: str) -> None:
+    """Analyse refreshed source, then enqueue the standard deployment."""
+    run_project_integration_analysis(item_id, user_id)
+    enqueue_project_release(item_id, user_id, node_id)
+
+
+def continue_project_quick_release(item_id: str, user_id: str, node_id: str) -> None:
+    """Attach one-click release to an analysis job that is already running."""
+    for _ in range(900):
+        with SessionLocal() as db:
+            project = db.get(Project, item_id)
+            if not project:
+                return
+            result = project.source_analysis or {}
+            phase = result.get("phase") or result.get("status")
+            if phase == "completed":
+                break
+            if phase == "failed":
+                mark_quick_release_failed(item_id, node_id, str(result.get("error") or "源码分析失败"))
+                return
+        time.sleep(2)
+    else:
+        mark_quick_release_failed(item_id, node_id, "等待源码分析超时")
+        return
+    enqueue_project_release(item_id, user_id, node_id)
+
+
 @router.post("/api/projects/{item_id}/quick-release", response_model=QuickReleaseOut)
 def queue_project_quick_release(
     item_id: str,
@@ -94,7 +138,20 @@ def queue_project_quick_release(
         raise HTTPException(409, "请先上传新版本源码，再开始发布")
     state = project.source_analysis or {}
     if state.get("phase") in {"queued", "pulling", "analyzing", "preflight", "running"}:
-        raise HTTPException(409, "已有源码分析正在进行，请等待完成后再更新版本")
+        state["quick_release"] = {
+            "status": "analyzing",
+            "node_id": node.id,
+            "summary": "已有源码分析正在后台继续，完成后将自动发布新版本。",
+        }
+        project.integration_analysis_json = json.dumps(state, ensure_ascii=False)
+        db.commit()
+        tasks.add_task(continue_project_quick_release, project.id, user.id, node.id)
+        return QuickReleaseOut(
+            project_id=project.id,
+            node_id=node.id,
+            status="queued",
+            summary="正在沿用已有源码分析；完成后将自动发布，当前线上版本保持不变。",
+        )
     project.integration_analysis_json = json.dumps({
         "status": "queued",
         "phase": "queued",
