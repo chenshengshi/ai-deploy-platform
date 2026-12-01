@@ -140,6 +140,27 @@ function ConfirmDialog({
   );
 }
 
+async function readDroppedSourceFiles(dataTransfer) {
+  const entries = [...(dataTransfer?.items || [])].map((item) => item.webkitGetAsEntry?.()).filter(Boolean);
+  const fallback = [...(dataTransfer?.files || [])].map((file) => ({ file, path: file.webkitRelativePath || file.name }));
+  if (!entries.length) return fallback;
+  const readDirectory = (entry) => new Promise((resolve, reject) => {
+    const reader = entry.createReader(), all = [];
+    const next = () => reader.readEntries((batch) => {
+      if (!batch.length) resolve(all);
+      else { all.push(...batch); next(); }
+    }, reject);
+    next();
+  });
+  const visit = async (entry, prefix = "") => {
+    const path = prefix ? `${prefix}/${entry.name}` : entry.name;
+    if (entry.isFile) return new Promise((resolve, reject) => entry.file((file) => resolve([{ file, path }]), reject));
+    const children = await readDirectory(entry);
+    return (await Promise.all(children.map((child) => visit(child, path)))).flat();
+  };
+  return (await Promise.all(entries.map((entry) => visit(entry)))).flat();
+}
+
 function QuickReleaseDialog({ project, notify, onClose, onQueued, onProjectRefresh, initialTracking = false }) {
   const isUpload = project.source_type === "upload";
   const [files, setFiles] = useState([]);
@@ -1938,11 +1959,14 @@ function Projects({ me }) {
     [selected, setSelected] = useState(null),
     [selectedDeployment, setSelectedDeployment] = useState(null),
     [quickRelease, setQuickRelease] = useState(null),
+    [droppedFiles, setDroppedFiles] = useState([]),
+    [pageDropActive, setPageDropActive] = useState(false),
     [detailRevision, setDetailRevision] = useState(0),
     [domainFor, setDomainFor] = useState(null),
     [startingIds, setStartingIds] = useState(() => new Set()),
     [toast, setToast] = useState(null);
   const listRefreshPendingRef = useRef(false);
+  const pageDropDepthRef = useRef(0);
   const load = () => {
     if (listRefreshPendingRef.current) return Promise.resolve();
     listRefreshPendingRef.current = true;
@@ -1956,6 +1980,46 @@ function Projects({ me }) {
   useEffect(() => {
     load();
   }, []);
+  useEffect(() => {
+    const containsFiles = (event) => [...(event.dataTransfer?.types || [])].includes("Files");
+    const canReceive = () => !show && !quickRelease && !selected && !selectedDeployment;
+    const onDragEnter = (event) => {
+      if (!canReceive() || !containsFiles(event)) return;
+      event.preventDefault();
+      pageDropDepthRef.current += 1;
+      setPageDropActive(true);
+    };
+    const onDragOver = (event) => {
+      if (!canReceive() || !containsFiles(event)) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = "copy";
+    };
+    const onDragLeave = (event) => {
+      if (!containsFiles(event)) return;
+      pageDropDepthRef.current = Math.max(0, pageDropDepthRef.current - 1);
+      if (!pageDropDepthRef.current) setPageDropActive(false);
+    };
+    const onDrop = async (event) => {
+      if (!canReceive() || !containsFiles(event)) return;
+      event.preventDefault();
+      pageDropDepthRef.current = 0;
+      setPageDropActive(false);
+      const files = await readDroppedSourceFiles(event.dataTransfer);
+      if (!files.length) return;
+      setDroppedFiles(files);
+      setShow(true);
+    };
+    window.addEventListener("dragenter", onDragEnter);
+    window.addEventListener("dragover", onDragOver);
+    window.addEventListener("dragleave", onDragLeave);
+    window.addEventListener("drop", onDrop);
+    return () => {
+      window.removeEventListener("dragenter", onDragEnter);
+      window.removeEventListener("dragover", onDragOver);
+      window.removeEventListener("dragleave", onDragLeave);
+      window.removeEventListener("drop", onDrop);
+    };
+  }, [show, quickRelease, selected, selectedDeployment]);
   const hasActiveCardWork = items.some((item) =>
     ["queued", "pulling", "analyzing", "preflight", "running"].includes(projectSourceState(item).phase),
   ) || deployments.some((item) => ["queued", "running"].includes(item.status));
@@ -1994,6 +2058,7 @@ function Projects({ me }) {
   return (
     <>
       <Toast toast={toast} />
+      {pageDropActive && <div className="project-page-drop-overlay"><Upload /><b>松开即可上传项目源码</b><span>支持 ZIP、文件或整个文件夹</span></div>}
       <div className="toolbar">
         <div>
           <h2>项目</h2>
@@ -2005,7 +2070,7 @@ function Projects({ me }) {
               <KeyRound />
               Git 凭据
             </button>
-            <button className="primary" onClick={() => setShow(true)}>
+            <button className="primary" onClick={() => { setDroppedFiles([]); setShow(true); }}>
               <Plus />
               添加项目
             </button>
@@ -2126,7 +2191,7 @@ function Projects({ me }) {
           text="还没有项目"
           action={
             me.role !== "viewer" && (
-              <button className="primary" onClick={() => setShow(true)}>
+              <button className="primary" onClick={() => { setDroppedFiles([]); setShow(true); }}>
                 <Plus />
                 添加第一个项目
               </button>
@@ -2137,7 +2202,8 @@ function Projects({ me }) {
       {show && (
         <ProjectModal
           notify={notify}
-          onClose={() => setShow(false)}
+          initialFiles={droppedFiles}
+          onClose={() => { setShow(false); setDroppedFiles([]); }}
           onDone={track}
         />
       )}{" "}
@@ -2208,7 +2274,7 @@ function Projects({ me }) {
     </>
   );
 }
-function ProjectModal({ onClose, onDone, onBackground, onWorkflowStart, onProgress, notify, deployImmediately = false, guidedActions = false }) {
+function ProjectModal({ onClose, onDone, onBackground, onWorkflowStart, onProgress, notify, deployImmediately = false, guidedActions = false, initialFiles = [] }) {
   const [form, setForm] = useState({
       name: "",
       slug: "",
@@ -2258,6 +2324,17 @@ function ProjectModal({ onClose, onDone, onBackground, onWorkflowStart, onProgre
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, "-")
       .replace(/^-|-$/g, "") || `project-${Date.now().toString().slice(-8)}`;
+  useEffect(() => {
+    if (!initialFiles.length) return;
+    setFiles(initialFiles);
+    const root = initialFiles[0]?.path?.split("/")[0]?.replace(/\.[^.]+$/, "") || "新项目";
+    setForm((current) => ({
+      ...current,
+      name: current.name || root,
+      slug: current.slug || slugify(root),
+      source_type: "upload",
+    }));
+  }, [initialFiles]);
   const set = (k, v) => setForm((x) => ({ ...x, [k]: v }));
   const addGitRepository = () => setForm((value) => ({
     ...value,

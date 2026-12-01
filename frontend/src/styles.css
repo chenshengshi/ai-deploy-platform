@@ -661,6 +661,10 @@ tbody tr:last-child td {
 .project-card-actions { display: flex; align-items: center; gap: 7px; }
 .update-version-button { color: #5d55d8; border-color: #dedbff; background: #fafaff; }
 .update-version-button svg { width: 14px; height: 14px; }
+.project-page-drop-overlay { position: fixed; z-index: 90; inset: 0; display: grid; place-content: center; justify-items: center; gap: 9px; background: rgba(37, 35, 74, .46); color: #fff; backdrop-filter: blur(2px); pointer-events: none; }
+.project-page-drop-overlay svg { width: 42px; height: 42px; padding: 13px; border-radius: 15px; color: #6258ec; background: #fff; box-shadow: 0 12px 30px rgba(16, 17, 55, .22); }
+.project-page-drop-overlay b { font-size: 19px; letter-spacing: .01em; }
+.project-page-drop-overlay span { font-size: 13px; color: rgba(255, 255, 255, .86); }
 .quick-release-copy { display: flex; align-items: flex-start; gap: 12px; }
 .quick-release-copy h4 { margin: 2px 0 5px; font-size: 16px; color: #202a3a; }
 .quick-release-copy p, .quick-release-note { margin: 0; color: #718096; line-height: 1.55; font-size: 13px; }
