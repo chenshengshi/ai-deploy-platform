@@ -2920,11 +2920,16 @@ tbody tr:last-child td {
   transition: 0.15s;
   background: linear-gradient(180deg, #fcfcff, #f9faff);
 }
-.whole-drop:hover,
-.whole-drop.dragging {
+.whole-drop:hover {
   border-color: #635bff;
   background: #f5f4ff;
   box-shadow: 0 0 0 4px #635bff12;
+}
+.whole-drop.dragging {
+  border-color: #635bff;
+  border-style: solid;
+  background: #f1f0ff;
+  box-shadow: inset 0 0 0 2px #e1dfff, 0 0 0 4px #635bff12;
 }
 .upload-zone {
   min-height: 190px;
