@@ -8,6 +8,7 @@ from app.main import app
 from app.models import OpenApiToken
 from app.open_api.auth import require_open_api_token, token_digest
 from app.open_api.deployment_service import project_slug
+from app.open_api.image_source import validate_image_reference
 
 
 class FakeSession:
@@ -26,6 +27,7 @@ class OpenApiContractTests(unittest.TestCase):
     def test_routes_are_exposed_from_the_dedicated_open_api_module(self):
         routes = {(route.path, method) for route in app.routes for method in (getattr(route, "methods", None) or set())}
         self.assertIn(("/api/open/v1/deployments", "POST"), routes)
+        self.assertIn(("/api/open/v1/image-deployments", "POST"), routes)
         self.assertIn(("/api/open/v1/deployments/{task_id}", "GET"), routes)
         self.assertIn(("/api/open/v1/projects/{external_project_id}", "GET"), routes)
 
@@ -52,6 +54,11 @@ class OpenApiContractTests(unittest.TestCase):
         with self.assertRaises(HTTPException) as raised:
             require_open_api_token(request, FakeSession(item))
         self.assertEqual(raised.exception.status_code, 401)
+
+    def test_image_reference_rejects_path_traversal_and_keeps_registry_paths(self):
+        self.assertEqual(validate_image_reference("registry.example:5000/apps/web:20261201"), "registry.example:5000/apps/web:20261201")
+        with self.assertRaises(HTTPException):
+            validate_image_reference("registry.example/apps/../web:latest")
 
 
 if __name__ == "__main__":

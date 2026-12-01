@@ -8850,8 +8850,9 @@ function OpenApiTokenSettings({ notify }) {
         <div><b>云舟地址</b><code>{window.location.origin}/api/open/v1</code></div>
         <div><b>认证方式</b><code>Authorization: Bearer &lt;Token&gt;</code></div>
         <section><h4>1. 上传 ZIP 源码并发起发布</h4><code>POST /deployments（multipart：external_project_id、project_name、archive）</code></section>
-        <section><h4>2. 查询任务状态</h4><code>GET /deployments/{'{task_id}'}</code></section>
-        <section><h4>3. 查询项目当前访问地址</h4><code>GET /projects/{'{external_project_id}'}</code></section>
+        <section><h4>2. 发布已构建镜像</h4><code>POST /image-deployments（JSON：external_project_id、project_name、image、container_port）</code></section>
+        <section><h4>3. 查询任务状态</h4><code>GET /deployments/{'{task_id}'}</code></section>
+        <section><h4>4. 查询项目当前访问地址</h4><code>GET /projects/{'{external_project_id}'}</code></section>
         <p className="quick-release-note">首次调用会创建或关联云舟项目；后续使用同一个 external_project_id，即可更新同一个项目。任务完成后返回访问地址与发布版本。</p>
       </div>
       <div className="modal-actions"><button className="primary" onClick={() => setShowGuide(false)}>知道了</button></div>

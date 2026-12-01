@@ -11,9 +11,10 @@ from ..auth import require
 from ..database import get_db
 from ..models import Deployment, OpenApiDeploymentJob, OpenApiProjectLink, Project, Role, SourceType, User
 from ..project_setup import upload_source
-from ..schemas import OpenApiDeploymentOut
+from ..schemas import OpenApiDeploymentOut, OpenApiImageDeploymentIn
 from .auth import require_open_api_token
 from .deployment_service import default_node, linked_project, project_slug, run_archive_deployment
+from .image_source import save_image_source, validate_image_reference
 
 
 router = APIRouter()
@@ -86,6 +87,44 @@ async def submit_archive_deployment(
     job = OpenApiDeploymentJob(token_id=token.id, project_id=project.id, node_id=node.id)
     db.add(job)
     audit(db, owner, "open_api_submit", "open_api_deployment", job.id, f"{external_project_id} -> {project.name}")
+    db.commit()
+    db.refresh(job)
+    tasks.add_task(run_archive_deployment, job.id, owner.id)
+    return _job_view(db, job, external_project_id)
+
+
+@router.post("/api/open/v1/image-deployments", response_model=OpenApiDeploymentOut)
+def submit_image_deployment(
+    body: OpenApiImageDeploymentIn,
+    tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+    token=Depends(require_open_api_token),
+):
+    """Deploy an already-built image without asking the caller for source code."""
+    external_project_id = body.external_project_id.strip()
+    owner = _owner(db, token)
+    node = default_node(db, body.node_id)
+    image = validate_image_reference(body.image)
+    link, project = linked_project(db, external_project_id)
+    if link and not project:
+        db.delete(link)
+        db.commit()
+        link = None
+    if not project:
+        project = Project(
+            name=body.project_name.strip(), slug=project_slug(external_project_id),
+            source_type=SourceType.upload, owner_id=owner.id,
+        )
+        db.add(project)
+        db.flush()
+        link = OpenApiProjectLink(external_project_id=external_project_id, project_id=project.id)
+        db.add(link)
+    else:
+        project.name = body.project_name.strip()
+    save_image_source(project, image, body.container_port, body.environment)
+    job = OpenApiDeploymentJob(token_id=token.id, project_id=project.id, node_id=node.id)
+    db.add(job)
+    audit(db, owner, "open_api_image_submit", "open_api_deployment", job.id, f"{external_project_id} -> {image}")
     db.commit()
     db.refresh(job)
     tasks.add_task(run_archive_deployment, job.id, owner.id)

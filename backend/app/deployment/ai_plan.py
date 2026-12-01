@@ -194,7 +194,8 @@ def _complete_source_compose(root: Path) -> tuple[Path, str] | None:
         except (OSError, yaml.YAMLError):
             continue
         services = document.get("services") if isinstance(document, dict) else None
-        if not isinstance(services, dict) or len(services) < 2:
+        image_release = bool(isinstance(document, dict) and document.get("x-yunzhou-image-release"))
+        if not isinstance(services, dict) or (len(services) < 2 and not image_release):
             continue
         if any(not isinstance(service, dict) or not (service.get("image") or service.get("build")) for service in services.values()):
             continue

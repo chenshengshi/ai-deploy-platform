@@ -61,6 +61,17 @@ class OpenApiDeploymentOut(ORM):
     updated_at: datetime
 
 
+class OpenApiImageDeploymentIn(BaseModel):
+    """A prebuilt OCI/Docker image that a target node can pull."""
+
+    external_project_id: str = Field(min_length=1, max_length=160)
+    project_name: str = Field(min_length=1, max_length=120)
+    image: str = Field(min_length=3, max_length=500)
+    container_port: int = Field(ge=1, le=65535)
+    node_id: str | None = None
+    environment: dict[str, str] = Field(default_factory=dict, max_length=100)
+
+
 class UserCreate(BaseModel):
     username: str = Field(min_length=3, max_length=64)
     display_name: str = Field(min_length=2, max_length=20)
