@@ -12,7 +12,7 @@ from starlette.datastructures import UploadFile
 from starlette.requests import Request
 
 from app.main import app
-from app.models import OpenApiToken
+from app.models import OpenApiToken, Project
 from app.open_api.auth import require_open_api_token, token_digest
 from app.open_api.deployment_service import project_slug
 from app.open_api.image_source import validate_image_reference
@@ -43,6 +43,11 @@ class OpenApiContractTests(unittest.TestCase):
     def test_external_identity_becomes_a_stable_safe_slug(self):
         self.assertEqual(project_slug("数灵应用工坊 / 我的应用"), project_slug("数灵应用工坊 / 我的应用"))
         self.assertRegex(project_slug("数灵应用工坊 / 我的应用"), r"^studio-[a-f0-9]{16}$")
+
+    def test_external_project_link_is_deleted_with_its_project(self):
+        relation = Project.open_api_link.property
+        self.assertIn("delete-orphan", relation.cascade)
+        self.assertTrue(relation.passive_deletes)
 
     def test_valid_bearer_token_updates_last_used_timestamp(self):
         raw = "yzp_unit_test"

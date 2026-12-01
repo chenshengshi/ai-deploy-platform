@@ -226,7 +226,14 @@ class Project(Base):
     owner_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     deployments: Mapped[list["Deployment"]] = relationship(back_populates="project", cascade="all,delete")
-    open_api_link: Mapped["OpenApiProjectLink | None"] = relationship(back_populates="project", uselist=False)
+    # An external identity is owned by exactly one project.  Delete the link
+    # with its project instead of trying to null its required project_id.
+    open_api_link: Mapped["OpenApiProjectLink | None"] = relationship(
+        back_populates="project",
+        uselist=False,
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
 
     @property
     def external_source_name(self) -> str:
