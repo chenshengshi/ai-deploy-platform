@@ -681,6 +681,7 @@ tbody tr:last-child td {
 .quick-release-progress.is-done svg, .quick-release-progress.is-done strong { color: #15966c; }
 .quick-release-progress.is-done > span > i { background: #18a979; }
 .quick-release-source { margin-top: 14px; border: 1px dashed #bdb8ff; border-radius: 11px; padding: 20px; text-align: center; background: #fbfbff; }
+.quick-release-source.is-dragging { border-color: #6558e8; border-style: solid; background: #f1f0ff; box-shadow: inset 0 0 0 2px #e1dfff; }
 .quick-release-source b { display: block; margin: 7px 0 3px; color: #263149; }
 .quick-release-source p { margin: 0 0 12px; color: #7a8497; font-size: 12px; }
 .quick-release-node { margin-top: 14px; }

@@ -146,7 +146,41 @@ function QuickReleaseDialog({ project, notify, onClose, onQueued }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [tracking, setTracking] = useState(false);
+  const [dragging, setDragging] = useState(false);
   const [progress, setProgress] = useState({ value: 0, label: "正在准备更新" });
+  const readDroppedEntries = async (items) => {
+    const entries = [...items].map((item) => item.webkitGetAsEntry?.()).filter(Boolean);
+    if (!entries.length) return [];
+    const readEntry = (entry, prefix = "") => new Promise((resolve) => {
+      if (entry.isFile) {
+        entry.file((file) => resolve([{ file, path: `${prefix}${file.name}` }]));
+        return;
+      }
+      const reader = entry.createReader();
+      const children = [];
+      const readBatch = () => reader.readEntries(async (batch) => {
+        if (batch.length) {
+          children.push(...batch);
+          readBatch();
+          return;
+        }
+        const nested = await Promise.all(children.map((child) => readEntry(child, `${prefix}${entry.name}/`)));
+        resolve(nested.flat());
+      });
+      readBatch();
+    });
+    return (await Promise.all(entries.map((entry) => readEntry(entry)))).flat();
+  };
+  const acceptDrop = async (event) => {
+    event.preventDefault();
+    setDragging(false);
+    const dropped = await readDroppedEntries(event.dataTransfer.items);
+    const fallback = [...event.dataTransfer.files].map((file) => ({ file, path: file.webkitRelativePath || file.name }));
+    const nextFiles = dropped.length ? dropped : fallback;
+    if (!nextFiles.length) return;
+    setFiles(nextFiles);
+    setError("");
+  };
   useEffect(() => {
     if (!tracking) return undefined;
     let stopped = false;
@@ -239,9 +273,15 @@ function QuickReleaseDialog({ project, notify, onClose, onQueued }) {
         </div>
       )}
       {isUpload && !tracking && (
-        <div className="quick-release-source upload-zone">
+        <div
+          className={`quick-release-source upload-zone${dragging ? " is-dragging" : ""}`}
+          onDragEnter={(event) => { event.preventDefault(); setDragging(true); }}
+          onDragOver={(event) => event.preventDefault()}
+          onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setDragging(false); }}
+          onDrop={acceptDrop}
+        >
           <div className="upload-zone-icon"><Upload /></div>
-          <b>{files.length ? `已选择 ${files.length.toLocaleString()} 个文件` : "选择新版本源码"}</b>
+          <b>{files.length ? `已选择 ${files.length.toLocaleString()} 个文件` : dragging ? "松开即可加入源码" : "拖入新版本源码"}</b>
           <p>支持 ZIP、多个文件或整个文件夹；确认上传后原源码归档为历史版本。</p>
           <div className="upload-zone-actions">
             <label className="ghost"><FolderGit2 />选择文件夹
