@@ -140,7 +140,7 @@ function ConfirmDialog({
   );
 }
 
-function QuickReleaseDialog({ project, notify, onClose, onQueued }) {
+function QuickReleaseDialog({ project, notify, onClose, onQueued, onProjectRefresh }) {
   const isUpload = project.source_type === "upload";
   const [files, setFiles] = useState([]);
   const [busy, setBusy] = useState(false);
@@ -155,6 +155,10 @@ function QuickReleaseDialog({ project, notify, onClose, onQueued }) {
       try {
         const [current, deployments] = await Promise.all([api(`/projects/${project.id}`), api(`/deployments?project_id=${project.id}`)]);
         if (stopped) return;
+        // The dialog and its project card must render the same response.  The
+        // card's periodic refresh is intentionally slower, so update it here
+        // as soon as this dialog receives a newer source-analysis state.
+        onProjectRefresh?.(current);
         const analysis = current.source_analysis || {};
         const phase = analysis.phase || analysis.status || "queued";
         const analysisProgress = Math.max(5, Math.min(65, Number(analysis.progress || 5)));
@@ -2138,6 +2142,7 @@ function Projects({ me }) {
           notify={notify}
           onClose={() => setQuickRelease(null)}
           onQueued={load}
+          onProjectRefresh={(current) => setItems((existing) => existing.map((item) => item.id === current.id ? current : item))}
         />
       )}{" "}
       {selected && (
