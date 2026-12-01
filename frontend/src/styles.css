@@ -667,6 +667,19 @@ tbody tr:last-child td {
 .quick-release-icon { display: grid; flex: 0 0 auto; place-items: center; width: 38px; height: 38px; border-radius: 11px; background: #eeedff; color: #635bdb; }
 .quick-release-icon svg { width: 20px; }
 .quick-release-note { margin: 16px 0 12px; padding: 10px 12px; border-radius: 9px; background: #f5f7ff; color: #5d6380; }
+.quick-release-progress { margin: 14px 0 10px; padding: 12px; border: 1px solid #dedbff; border-radius: 10px; background: #fbfbff; }
+.quick-release-progress > div { display: flex; align-items: center; gap: 8px; color: #313b59; font-size: 13px; }
+.quick-release-progress svg { width: 16px; color: #635bdb; }
+.quick-release-progress strong { margin-left: auto; color: #635bdb; font-variant-numeric: tabular-nums; }
+.quick-release-progress > span { display: block; height: 5px; margin: 10px 0 7px; overflow: hidden; border-radius: 99px; background: #ebeafd; }
+.quick-release-progress > span > i { display: block; height: 100%; border-radius: inherit; background: #6558e8; transition: width .35s ease; }
+.quick-release-progress small { color: #75809a; font-size: 12px; }
+.quick-release-progress.is-failed { border-color: #ffd6d8; background: #fffafa; }
+.quick-release-progress.is-failed svg, .quick-release-progress.is-failed strong { color: #df4e59; }
+.quick-release-progress.is-failed > span > i { background: #df4e59; }
+.quick-release-progress.is-done { border-color: #cdeede; background: #f8fffb; }
+.quick-release-progress.is-done svg, .quick-release-progress.is-done strong { color: #15966c; }
+.quick-release-progress.is-done > span > i { background: #18a979; }
 .quick-release-source { margin-top: 14px; border: 1px dashed #bdb8ff; border-radius: 11px; padding: 20px; text-align: center; background: #fbfbff; }
 .quick-release-source b { display: block; margin: 7px 0 3px; color: #263149; }
 .quick-release-source p { margin: 0 0 12px; color: #7a8497; font-size: 12px; }
