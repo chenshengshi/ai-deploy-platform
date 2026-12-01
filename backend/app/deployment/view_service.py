@@ -364,6 +364,7 @@ def deployment_view(
         "node_address": node.host if node else "",
         "requested_by_username": requester.username if requester else None,
         "requested_by_display_name": (requester.display_name or requester.username) if requester else None,
+        "publisher_label": item.publisher_label or "",
         "progress": progress,
         "current_step": current_step,
         "pipeline_steps": pipeline_steps(log_text, DeployStatus.success if "[完成]" in log_text else item.status, stage, bool(plan and plan["build_mode"] == "Docker Compose")) if include_log else [],

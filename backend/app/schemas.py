@@ -332,6 +332,7 @@ class DeploymentOut(ORM):
     requested_by: str
     requested_by_username: str | None = None
     requested_by_display_name: str | None = None
+    publisher_label: str = ""
     status: DeployStatus
     trigger: str
     release: str | None

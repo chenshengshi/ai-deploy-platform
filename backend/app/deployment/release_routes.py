@@ -48,6 +48,15 @@ def plan_log(plan: dict) -> str:
 
 @router.post("/api/projects/{item_id}/deploy", response_model=DeploymentOut)
 def deploy(item_id: str, body: DeployIn, db: Session = Depends(get_db), user: User = Depends(require(Role.admin, Role.deployer))):
+    return _deploy(item_id, body, db, user)
+
+
+def deploy_from_open_api(item_id: str, body: DeployIn, db: Session, user: User, publisher_label: str) -> Deployment:
+    """Queue a trusted-system release without impersonating its owner."""
+    return _deploy(item_id, body, db, user, publisher_label=publisher_label)
+
+
+def _deploy(item_id: str, body: DeployIn, db: Session, user: User, publisher_label: str = "") -> Deployment:
     project, node = db.get(Project, item_id), db.get(Node, body.node_id)
     if not project or not node:
         raise HTTPException(404, "项目或节点不存在")
@@ -104,6 +113,7 @@ def deploy(item_id: str, body: DeployIn, db: Session = Depends(get_db), user: Us
     plan = make_deployment_plan(project, node, db, allocate_port=True)
     item = Deployment(
         project_id=project.id, node_id=node.id, requested_by=user.id,
+        publisher_label=publisher_label.strip()[:100],
         status=DeployStatus.queued, host_port=plan["host_port"], log_text=plan_log(plan),
     )
     db.add(item)

@@ -332,6 +332,9 @@ class Deployment(Base):
     project_id: Mapped[str] = mapped_column(ForeignKey("projects.id"), index=True)
     node_id: Mapped[str] = mapped_column(ForeignKey("nodes.id"), index=True)
     requested_by: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    # Human-facing identity of a trusted external caller. ``requested_by``
+    # remains the platform user responsible for authorization and auditing.
+    publisher_label: Mapped[str] = mapped_column(String(100), default="")
     status: Mapped[DeployStatus] = mapped_column(Enum(DeployStatus), default=DeployStatus.queued, index=True)
     trigger: Mapped[str] = mapped_column(String(32), default="manual")
     release: Mapped[str | None] = mapped_column(String(64), nullable=True)

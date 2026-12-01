@@ -11,7 +11,7 @@ from fastapi import HTTPException
 from sqlalchemy import select
 
 from ..database import SessionLocal
-from ..deployment.release_routes import deploy
+from ..deployment.release_routes import deploy_from_open_api
 from ..models import Node, OpenApiDeploymentJob, OpenApiProjectLink, Project, User
 from ..project_data.integration_analysis import analyze_project_integrations_service
 from ..schemas import DeployIn
@@ -67,7 +67,13 @@ def run_archive_deployment(job_id: str, user_id: str) -> None:
             project = db.get(Project, project.id)
             job.status, job.stage = "queued", "正在加入发布队列"
             db.commit()
-            deployment = deploy(project.id, DeployIn(node_id=job.node_id), db, user)
+            deployment = deploy_from_open_api(
+                project.id,
+                DeployIn(node_id=job.node_id),
+                db,
+                user,
+                publisher_label=project.external_source_name,
+            )
             job.deployment_id = deployment.id
             job.status, job.stage = "queued", "已进入发布队列"
             db.commit()
