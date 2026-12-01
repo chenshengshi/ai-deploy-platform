@@ -1987,6 +1987,7 @@ function Projects({ me }) {
               <div className="project-title">
                 <h3>{x.name}</h3>
                 <span>{x.slug}</span>
+                {x.external_source_name && <small className="project-external-source">工坊接入 · {x.external_source_name}</small>}
               </div>
               <div className="project-card-body">
                 {facts ? (
@@ -8783,7 +8784,6 @@ function OpenApiTokenSettings({ notify }) {
   const [confirm, setConfirm] = useState(null);
   const [showGuide, setShowGuide] = useState(false);
   const [form, setForm] = useState({ name: "", expires: "365" });
-  const publicRegistry = `${window.location.hostname}:5000`;
   const load = () => api("/settings/open-api/tokens").then(setItems).catch((error) => notify(error.message, "error"));
   useEffect(load, []);
   const body = () => ({ name: form.name.trim(), expires_in_days: form.expires === "never" ? null : 365 });
@@ -8849,13 +8849,12 @@ function OpenApiTokenSettings({ notify }) {
       <div className="open-api-guide">
         <p>调用方只需保存两个配置：云舟地址与 Token。项目上传、拉取、分析、构建和发布都由云舟完成。</p>
         <div><b>云舟地址</b><code>{window.location.origin}/api/open/v1</code></div>
-        <div><b>镜像仓库地址</b><code>{publicRegistry}</code></div>
         <div><b>认证方式</b><code>Authorization: Bearer &lt;Token&gt;</code></div>
         <section><h4>1. 上传 ZIP 源码并发起发布</h4><code>POST /deployments（multipart：external_project_id、project_name、archive）</code></section>
-        <section><h4>2. 发布已构建镜像</h4><code>先推送：{publicRegistry}/团队/应用:版本；再 POST /image-deployments（JSON：external_project_id、project_name、image、container_port）</code></section>
+        <section><h4>2. 上传已构建镜像</h4><code>POST /image-archives（multipart：external_project_id、project_name、container_port、archive；archive 为 docker save 导出的 .tar）</code></section>
         <section><h4>3. 查询任务状态</h4><code>GET /deployments/{'{task_id}'}</code></section>
         <section><h4>4. 查询项目当前访问地址</h4><code>GET /projects/{'{external_project_id}'}</code></section>
-        <p className="quick-release-note">首次调用会创建或关联云舟项目；后续使用同一个 external_project_id，即可更新同一个项目。当前仓库为 HTTP 入口，推送机器需预先信任该仓库地址；任务完成后返回访问地址与发布版本。</p>
+        <p className="quick-release-note">首次调用会创建或关联云舟项目；后续使用同一个 external_project_id，即可更新同一个项目。镜像包会由云舟内部导入目标服务器，调用方无需配置镜像仓库或 Docker 网络；任务完成后返回访问地址与发布版本。</p>
       </div>
       <div className="modal-actions"><button className="primary" onClick={() => setShowGuide(false)}>知道了</button></div>
     </Modal>}

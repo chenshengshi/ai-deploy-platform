@@ -1,7 +1,14 @@
 import unittest
+import asyncio
+import io
+import json
+import tarfile
+import tempfile
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 from fastapi import HTTPException
+from starlette.datastructures import UploadFile
 from starlette.requests import Request
 
 from app.main import app
@@ -9,6 +16,7 @@ from app.models import OpenApiToken
 from app.open_api.auth import require_open_api_token, token_digest
 from app.open_api.deployment_service import project_slug
 from app.open_api.image_source import validate_image_reference
+from app.open_api import deployment_routes
 
 
 class FakeSession:
@@ -28,6 +36,7 @@ class OpenApiContractTests(unittest.TestCase):
         routes = {(route.path, method) for route in app.routes for method in (getattr(route, "methods", None) or set())}
         self.assertIn(("/api/open/v1/deployments", "POST"), routes)
         self.assertIn(("/api/open/v1/image-deployments", "POST"), routes)
+        self.assertIn(("/api/open/v1/image-archives", "POST"), routes)
         self.assertIn(("/api/open/v1/deployments/{task_id}", "GET"), routes)
         self.assertIn(("/api/open/v1/projects/{external_project_id}", "GET"), routes)
 
@@ -59,6 +68,25 @@ class OpenApiContractTests(unittest.TestCase):
         self.assertEqual(validate_image_reference("registry.example:5000/apps/web:20261201"), "registry.example:5000/apps/web:20261201")
         with self.assertRaises(HTTPException):
             validate_image_reference("registry.example/apps/../web:latest")
+
+    def test_image_archive_accepts_docker_save_manifest_and_recovers_the_tag(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            archive_path = root / "image.tar"
+            payload = json.dumps([{"Config": "config.json", "RepoTags": ["yunzhou.hub:5000/yunzhou/crm-api:202611301405"], "Layers": []}]).encode()
+            with tarfile.open(archive_path, "w") as bundle:
+                item = tarfile.TarInfo("manifest.json")
+                item.size = len(payload)
+                bundle.addfile(item, io.BytesIO(payload))
+            previous = deployment_routes.settings.upload_root
+            deployment_routes.settings.upload_root = str(root / "uploads")
+            try:
+                upload = UploadFile(filename="crm-api.tar", file=io.BytesIO(archive_path.read_bytes()))
+                saved, image = asyncio.run(deployment_routes._save_image_archive("project-1", upload))
+            finally:
+                deployment_routes.settings.upload_root = previous
+            self.assertTrue(Path(saved).is_file())
+            self.assertEqual(image, "yunzhou.hub:5000/yunzhou/crm-api:202611301405")
 
 
 if __name__ == "__main__":

@@ -77,14 +77,21 @@ class OpenApiToken(Base):
 
 
 class OpenApiProjectLink(Base):
-    """Stable external project identity without exposing Yunzhou's project id."""
+    """Stable external project identity without exposing Yunzhou's project id.
+
+    ``source_name`` is a snapshot of the deployment Token name.  It gives
+    operators a human-readable project origin without putting an integration
+    system's name into the project name itself.
+    """
 
     __tablename__ = "open_api_project_links"
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
     external_project_id: Mapped[str] = mapped_column(String(160), unique=True, index=True)
     project_id: Mapped[str] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), unique=True, index=True)
+    source_name: Mapped[str] = mapped_column(String(100), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
+    project: Mapped["Project"] = relationship(back_populates="open_api_link")
 
 
 class OpenApiDeploymentJob(Base):
@@ -219,6 +226,11 @@ class Project(Base):
     owner_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     deployments: Mapped[list["Deployment"]] = relationship(back_populates="project", cascade="all,delete")
+    open_api_link: Mapped["OpenApiProjectLink | None"] = relationship(back_populates="project", uselist=False)
+
+    @property
+    def external_source_name(self) -> str:
+        return self.open_api_link.source_name if self.open_api_link else ""
 
     @property
     def source_analysis(self) -> dict | None:

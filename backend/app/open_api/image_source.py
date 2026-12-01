@@ -28,7 +28,9 @@ def validate_image_reference(value: str) -> str:
     return image
 
 
-def save_image_source(project: Project, image: str, container_port: int, environment: dict[str, str]) -> None:
+def save_image_source(
+    project: Project, image: str, container_port: int, environment: dict[str, str], archive_path: str = "",
+) -> None:
     """Keep a generated Compose file as a normal upload-source revision.
 
     The deployment pipeline therefore retains its usual port allocation,
@@ -58,6 +60,7 @@ def save_image_source(project: Project, image: str, container_port: int, environ
     (staging / "compose.yaml").write_text(yaml.safe_dump(document, allow_unicode=True, sort_keys=False), encoding="utf-8")
     (staging / ".yunzhou-image.json").write_text(json.dumps({
         "image": image, "container_port": container_port,
+        "archive_path": archive_path,
         "created_at": datetime.now().isoformat(),
     }, ensure_ascii=False, indent=2), encoding="utf-8")
     versions.mkdir(parents=True, exist_ok=True)

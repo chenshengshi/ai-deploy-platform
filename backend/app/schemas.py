@@ -286,6 +286,7 @@ class ProjectOut(ORM):
     visit_path: str = ""
     owner_id: str
     created_at: datetime
+    external_source_name: str = ""
     source_analysis: dict | None = None
 
 

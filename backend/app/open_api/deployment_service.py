@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import hashlib
+import json
+import shlex
+from pathlib import Path
 
 from fastapi import HTTPException
 from sqlalchemy import select
@@ -12,6 +15,7 @@ from ..deployment.release_routes import deploy
 from ..models import Node, OpenApiDeploymentJob, OpenApiProjectLink, Project, User
 from ..project_data.integration_analysis import analyze_project_integrations_service
 from ..schemas import DeployIn
+from ..ssh import SSHNode
 
 
 def project_slug(external_project_id: str) -> str:
@@ -49,6 +53,12 @@ def run_archive_deployment(job_id: str, user_id: str) -> None:
             db.commit()
             return
         try:
+            image_metadata = _image_metadata(project)
+            archive_path = str(image_metadata.get("archive_path") or "")
+            if archive_path:
+                job.status, job.stage = "uploading", "正在导入镜像"
+                db.commit()
+                _load_image_on_node(db.get(Node, job.node_id), archive_path, job.id)
             job.status, job.stage = "analyzing", "正在分析源码"
             db.commit()
             analysis = analyze_project_integrations_service(project.id, db, user)
@@ -68,6 +78,32 @@ def run_archive_deployment(job_id: str, user_id: str) -> None:
                 detail = exc.detail if isinstance(exc, HTTPException) else str(exc)
                 job.status, job.stage, job.error = "failed", "处理失败", str(detail)[:2000]
                 db.commit()
+
+
+def _image_metadata(project: Project) -> dict:
+    if not project.source_path:
+        return {}
+    path = Path(project.source_path) / ".yunzhou-image.json"
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+        return value if isinstance(value, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _load_image_on_node(node: Node | None, archive_path: str, job_id: str) -> None:
+    source = Path(archive_path)
+    if not node or not source.is_file():
+        raise RuntimeError("镜像包不存在或目标服务器不可用")
+    remote = f"/tmp/yunzhou-image-{job_id}.tar"
+    with SSHNode(node) as ssh:
+        try:
+            ssh.upload_file(str(source), remote)
+            code, output = ssh.run(f"docker load -i {shlex.quote(remote)} && rm -f {shlex.quote(remote)}", timeout=3600)
+            if code:
+                raise RuntimeError("镜像导入失败：" + output[-1600:])
+        finally:
+            ssh.run(f"rm -f {shlex.quote(remote)}", timeout=30)
 
 
 def linked_project(db, external_project_id: str) -> tuple[OpenApiProjectLink | None, Project | None]:

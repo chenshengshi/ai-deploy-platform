@@ -105,6 +105,7 @@ def startup():
         connection.execute(text("ALTER TABLE projects ADD COLUMN IF NOT EXISTS data_exposure_json TEXT NOT NULL DEFAULT '{}'"))
         connection.execute(text("ALTER TABLE projects ADD COLUMN IF NOT EXISTS runtime_image_overrides_json TEXT NOT NULL DEFAULT '{}'"))
         connection.execute(text("ALTER TABLE projects ADD COLUMN IF NOT EXISTS git_repositories_json TEXT NOT NULL DEFAULT '[]'"))
+        connection.execute(text("ALTER TABLE open_api_project_links ADD COLUMN IF NOT EXISTS source_name VARCHAR(100) NOT NULL DEFAULT ''"))
         connection.execute(text("ALTER TABLE deployment_settings ADD COLUMN IF NOT EXISTS registry_retention_count INTEGER NOT NULL DEFAULT 5"))
         connection.execute(text("ALTER TABLE deployment_settings ADD COLUMN IF NOT EXISTS registry_auto_cleanup BOOLEAN NOT NULL DEFAULT TRUE"))
         connection.execute(text("ALTER TABLE deployment_settings ADD COLUMN IF NOT EXISTS registry_endpoint VARCHAR(255) NOT NULL DEFAULT 'yunzhou.hub:5000'"))
