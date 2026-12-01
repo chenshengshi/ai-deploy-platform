@@ -1987,6 +1987,7 @@ function Projects({ me }) {
               <div className="project-title">
                 <h3>{x.name}</h3>
                 <span>{x.slug}</span>
+                {x.external_source_name && <small className="project-external-source">来源：{x.external_source_name}</small>}
               </div>
               <div className="project-card-body">
                 {facts ? (
@@ -7748,7 +7749,7 @@ function ImageRepository({ me }) {
     }
   };
   const repositories = data.repositories.filter((item) =>
-    `${item.name} ${item.project_slug || ""} ${item.project_name || ""} ${item.service_name || ""}`
+    `${item.name} ${item.project_slug || ""} ${item.project_name || ""} ${item.external_source_name || ""} ${item.service_name || ""}`
       .toLowerCase().includes(query.toLowerCase()),
   );
   const projectGroups = Object.values(repositories.reduce((groups, item) => {
@@ -7757,6 +7758,7 @@ function ImageRepository({ me }) {
       key,
       slug: item.project_slug || item.name,
       name: item.project_name || "未关联项目",
+      external_source_name: item.external_source_name || "",
       repositories: [],
       tag_count: 0,
     };
@@ -7864,7 +7866,7 @@ function ImageRepository({ me }) {
             });
           }} />}
           <span className="registry-icon"><Boxes /></span>
-          <span className="registry-name"><b>{group.slug}</b><small>{group.name}</small></span>
+          <span className="registry-name"><b>{group.slug}</b><small>{group.name}</small>{group.external_source_name && <em className="registry-source">来源：{group.external_source_name}</em>}</span>
           <span className="registry-count">{group.repositories.length} 个服务 · {group.tag_count} 个版本</span><ChevronRight />
         </div>)}
         {!loading && !projectGroups.length && <Empty icon={Boxes} text="仓库还是空的，项目构建成功后镜像会自动入库" />}
@@ -7873,7 +7875,7 @@ function ImageRepository({ me }) {
       {selectedProject && <Modal onClose={() => setSelectedProject(null)} title={selectedProject.slug} wide>
         <div className="registry-detail-intro">
           <div className="registry-icon"><Boxes /></div>
-          <div><b>{selectedProject.name}</b><p>{selectedProject.repositories.length} 个服务镜像，共 {selectedProject.tag_count} 个版本。</p></div>
+          <div><b>{selectedProject.name}</b><p>{selectedProject.repositories.length} 个服务镜像，共 {selectedProject.tag_count} 个版本。{selectedProject.external_source_name ? ` 来源：${selectedProject.external_source_name}` : ""}</p></div>
         </div>
         <div className="registry-list">
           {selectedProject.repositories.map((item) => <div key={item.name} className="registry-row" role="button" tabIndex="0" onClick={() => { setSelectedProject(null); setSelected(item); }} onKeyDown={(event) => { if (event.key === "Enter") { setSelectedProject(null); setSelected(item); } }}>

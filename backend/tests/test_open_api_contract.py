@@ -15,7 +15,6 @@ from app.main import app
 from app.models import OpenApiToken
 from app.open_api.auth import require_open_api_token, token_digest
 from app.open_api.deployment_service import project_slug
-from app.open_api.deployment_routes import _external_project_name
 from app.open_api.image_source import validate_image_reference
 from app.open_api import deployment_routes
 
@@ -69,10 +68,6 @@ class OpenApiContractTests(unittest.TestCase):
         self.assertEqual(validate_image_reference("registry.example:5000/apps/web:20261201"), "registry.example:5000/apps/web:20261201")
         with self.assertRaises(HTTPException):
             validate_image_reference("registry.example/apps/../web:latest")
-
-    def test_external_projects_keep_token_name_in_the_visible_project_name(self):
-        self.assertEqual(_external_project_name("数灵应用工坊", "CRM"), "数灵应用工坊 · CRM")
-        self.assertEqual(_external_project_name("数灵应用工坊", "  CRM  "), "数灵应用工坊 · CRM")
 
     def test_image_archive_accepts_docker_save_manifest_and_recovers_the_tag(self):
         with tempfile.TemporaryDirectory() as temporary:

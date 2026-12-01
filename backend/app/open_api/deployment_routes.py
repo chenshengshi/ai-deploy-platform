@@ -92,17 +92,6 @@ def _source_link(db: Session, external_project_id: str, project: Project, token)
     return link
 
 
-def _external_project_name(source_name: str, project_name: str) -> str:
-    """Keep the integration origin visible wherever a project name is shown."""
-    source = source_name.strip()[:60]
-    business_name = project_name.strip()
-    prefix = f"{source} · " if source else ""
-    # Project.name is VARCHAR(120). Reserve the source portion first so the
-    # caller's business name remains recognisable even for an unusually long
-    # integration name.
-    return (prefix + business_name[: max(1, 120 - len(prefix))]).strip()
-
-
 def _access(deployment) -> dict[str, str | None]:
     return {"public_url": deployment.access_url if deployment else None, "domain_url": None}
 
@@ -150,12 +139,11 @@ async def submit_archive_deployment(
         )
         db.add(project)
         db.flush()
-        link = _source_link(db, external_project_id, project, token)
-        project.name = _external_project_name(link.source_name, project_name)
+        _source_link(db, external_project_id, project, token)
         db.commit()
     else:
-        link = _source_link(db, external_project_id, project, token)
-        project.name = _external_project_name(link.source_name, project_name)
+        project.name = project_name.strip()
+        _source_link(db, external_project_id, project, token)
         db.commit()
     # Reuse the browser upload path so ZIP safety and source-version retention
     # are exactly the same for external callers and human users.
@@ -194,11 +182,10 @@ def submit_image_deployment(
         )
         db.add(project)
         db.flush()
-        link = _source_link(db, external_project_id, project, token)
-        project.name = _external_project_name(link.source_name, body.project_name)
+        _source_link(db, external_project_id, project, token)
     else:
-        link = _source_link(db, external_project_id, project, token)
-        project.name = _external_project_name(link.source_name, body.project_name)
+        project.name = body.project_name.strip()
+        _source_link(db, external_project_id, project, token)
     save_image_source(project, image, body.container_port, body.environment)
     job = OpenApiDeploymentJob(token_id=token.id, project_id=project.id, node_id=node.id)
     db.add(job)
@@ -232,11 +219,10 @@ async def submit_image_archive(
         project = Project(name=project_name.strip(), slug=project_slug(external_project_id), source_type=SourceType.upload, owner_id=owner.id)
         db.add(project)
         db.flush()
-        link = _source_link(db, external_project_id, project, token)
-        project.name = _external_project_name(link.source_name, project_name)
+        _source_link(db, external_project_id, project, token)
     else:
-        link = _source_link(db, external_project_id, project, token)
-        project.name = _external_project_name(link.source_name, project_name)
+        project.name = project_name.strip()
+        _source_link(db, external_project_id, project, token)
     archive_path, image = await _save_image_archive(project.id, archive)
     save_image_source(project, image, container_port, {}, archive_path)
     job = OpenApiDeploymentJob(token_id=token.id, project_id=project.id, node_id=node.id)

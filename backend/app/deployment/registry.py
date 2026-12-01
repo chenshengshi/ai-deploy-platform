@@ -167,6 +167,7 @@ def list_image_repository(refresh: bool = False, db: Session = Depends(get_db), 
             "tag_count": len(versions),
             "project_id": project.id if project else None,
             "project_name": project.name if project else None,
+            "external_source_name": project.external_source_name if project else "",
             "project_slug": matching_slug,
             "service_name": service_name,
         })
