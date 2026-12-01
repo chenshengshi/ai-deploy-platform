@@ -2107,7 +2107,8 @@ function Projects({ me }) {
                   )}
                   {me.role !== "viewer" && state.deployment && (
                     <button className="ghost compact update-version-button" onClick={(event) => openQuickRelease(x, state, event)}>
-                      <RefreshCw />更新
+                      <RefreshCw className={state.secondaryKind === "working" ? "spin" : ""} />
+                      {state.secondaryKind === "working" ? "进度" : "更新"}
                     </button>
                   )}
                   <button className={state.kind === "online" ? "primary compact" : "ghost compact"} disabled={state.label === "启动中"} onClick={openPrimary}>
