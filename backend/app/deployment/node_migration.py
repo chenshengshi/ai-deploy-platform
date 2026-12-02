@@ -17,8 +17,7 @@ from ..database import get_db
 from ..git_credentials import validate_project_credentials
 from ..models import DeployStatus, Deployment, Node, Project, Role, User
 from ..node_management import require_reachable_node
-from ..schemas import DeployIn, NodeMigrationIn
-from .release_routes import _deploy
+from ..schemas import NodeMigrationIn
 
 
 router = APIRouter()
@@ -95,18 +94,29 @@ def migrate_node(item_id: str, body: NodeMigrationIn, db: Session = Depends(get_
     item, project, _source = _active_release(db, item_id)
     preview = migration_preview(item_id, body.node_id, db, user)
     target = db.get(Node, body.node_id)
-    candidate = _deploy(
-        project.id,
-        DeployIn(node_id=target.id),
-        db,
-        user,
+    # Migration is deliberately not a deployment.  In particular, do not
+    # allocate a new release or run source analysis/build again: the worker
+    # copies this exact verified release configuration and restores its images
+    # on the destination.  The destination port is reconciled immediately
+    # before startup, after its copied Compose file is available.
+    candidate = Deployment(
+        project_id=project.id,
+        node_id=target.id,
+        requested_by=user.id,
+        status=DeployStatus.queued,
         trigger="node_migration",
-        log_prefix=(
+        release=item.release,
+        container_name=item.container_name,
+        image_name=item.image_name,
+        host_port=item.host_port,
+        log_text=(
             f"[节点迁移] 从 {preview['source_node']['name']} 迁移到 {target.name}；"
-            f"复用当前已验证版本 {item.release or item.id[:8]}。"
-            "候选服务通过验证后才会切换入口并停止旧节点服务。\n"
+            f"复用已验证版本 {item.release or item.id[:8]}，不会重新分析源码或构建镜像。\n"
+            "[节点迁移] 先准备发布文件和镜像；停机后复制项目数据卷，验证通过才切换入口。\n"
         ),
     )
+    db.add(candidate)
+    db.flush()
     audit(db, user, "migrate_node", "deployment", candidate.id, f"{project.name}: {preview['source_node']['name']} -> {target.name}")
     db.commit()
     db.refresh(candidate)

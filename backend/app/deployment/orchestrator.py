@@ -89,6 +89,15 @@ def choose_node_port(
     )
 
 def execute(deployment_id: str) -> None:
+    # A server relocation deliberately has its own execution path.  Do this
+    # before source staging so an already verified version is copied exactly
+    # as-is instead of being analyzed and rebuilt like a normal publication.
+    with SessionLocal() as migration_lookup:
+        queued = migration_lookup.get(Deployment, deployment_id)
+        if queued and queued.trigger == "node_migration":
+            from .migration_execution import execute_node_migration
+            execute_node_migration(deployment_id)
+            return
     work = None
     cleanup_root = None
     runtime_bundle = None

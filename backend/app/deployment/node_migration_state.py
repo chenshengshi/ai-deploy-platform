@@ -141,7 +141,7 @@ def migrate_project_state(
                 )
                 code, output = source_ssh.run(pack, timeout=3600)
                 if code:
-                    raise RuntimeError(f"打包数据卷 {volume} 失败：" + output[-800:])
+                    raise RuntimeError(f"打包数据卷 {source_volume} 失败：" + output[-800:])
                 try:
                     source_ssh.download_file(source_archive, str(local_archive))
                     target_ssh.upload_file(str(local_archive), target_archive)

@@ -25,8 +25,14 @@ def project_runtime(item_id: str, refresh: bool = False, db: Session = Depends(g
         raise HTTPException(404, "项目不存在")
     rows = db.scalars(select(Deployment).where(Deployment.project_id == item_id).order_by(desc(Deployment.created_at))).all()
     priority = {DeployStatus.success: 0, DeployStatus.running: 1, DeployStatus.queued: 2, DeployStatus.stopped: 3}
+    # Runtime is an operational view, not a release-history view.  Once a
+    # project has a live/pending release, old stopped migration records must
+    # not appear as a second environment with zero containers.
+    has_live_or_pending = any(row.status in (DeployStatus.success, DeployStatus.running, DeployStatus.queued) for row in rows)
     latest_by_node = {}
     for deployment in rows:
+        if has_live_or_pending and deployment.status == DeployStatus.stopped:
+            continue
         selected = latest_by_node.get(deployment.node_id)
         if deployment.status in priority and (selected is None or priority[deployment.status] < priority[selected.status]):
             latest_by_node[deployment.node_id] = deployment

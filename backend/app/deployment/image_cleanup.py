@@ -12,6 +12,8 @@ from ..models import DeployStatus, Deployment, DeploymentSettings, Node, Project
 from ..ssh import SSHNode
 from .gateway import platform_gateway_node
 from .naming import deployment_compose_project_name
+from .runtime_policy import release_directories
+from .naming import project_directory
 
 
 def cleanup_old_project_images(db, deployment: Deployment, project: Project, target: Node) -> str:
@@ -128,6 +130,37 @@ def cleanup_incomplete_release_images(
             raise RuntimeError(f"{node.name} 本次版本镜像清理后仍有残留：{output[-800:]}")
         reports.append(f"{node.name}：{output.strip()}")
     return "；".join(reports)
+
+
+def cleanup_migrated_source_runtime(source: Deployment, project: Project, node: Node) -> str:
+    """Remove only disposable application artifacts from the old node.
+
+    Migration keeps Docker *volumes* on the source as a rollback safeguard.
+    Release files and image tags, on the other hand, are reconstructable from
+    the verified destination/registry and should not make an old node look as
+    though it still hosts the project.
+    """
+    release = (source.release or "").strip()
+    if not release:
+        return "原节点没有可清理的发布版本"
+    repository = f"yunzhou/{project.slug}"
+    directories = release_directories(node.work_dir, project_directory(project), project.slug, release)
+    with SSHNode(node) as ssh:
+        # Never remove an image which is still referenced by any container.
+        code, output = ssh.run(
+            "refs=$(docker images --format '{{.Repository}}|{{.Tag}}' | "
+            f"awk -F'|' -v r={shlex.quote(repository)} -v t={shlex.quote(release)} "
+            "'$1==r && $2==t {print $1\":\"$2}'); "
+            "removed=0; for ref in $refs; do iid=$(docker image inspect -f '{{.Id}}' \"$ref\" 2>/dev/null); "
+            "docker ps -aq --filter ancestor=\"$iid\" | grep -q . && continue; "
+            "docker image rm \"$ref\" >/dev/null 2>&1 && removed=$((removed+1)); done; "
+            + "rm -rf -- " + " ".join(shlex.quote(path) for path in dict.fromkeys(directories)) + "; "
+            "printf 'removed_images=%s release_directory=cleaned volumes=retained' \"$removed\"",
+            timeout=300,
+        )
+    if code:
+        raise RuntimeError("清理迁移前原节点应用文件失败：" + output[-600:])
+    return output.strip()
 
 
 
