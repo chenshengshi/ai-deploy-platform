@@ -29,7 +29,12 @@ from .gateway_services import runtime_service_gateway_routes
 from .image_cleanup import cleanup_migrated_source_runtime, cleanup_old_project_images
 from .image_restore import restore_release_images
 from .naming import project_directory
-from .node_migration_state import _project_volumes, migrate_project_state, restore_migration_source
+from .node_migration_state import (
+    _project_volumes,
+    clear_stale_target_volumes,
+    migrate_project_state,
+    restore_migration_source,
+)
 from .release_runtime import start_deployment
 from .runtime_policy import release_directories
 
@@ -143,6 +148,9 @@ def execute_node_migration(deployment_id: str) -> None:
             # keeps legacy compose prefixes intact.
             with SSHNode(source_node) as source_ssh:
                 source_volumes = _project_volumes(source_ssh, project)
+            cleared = clear_stale_target_volumes(db, candidate, project, target, source_volumes)
+            if cleared:
+                log(candidate.id, "[节点迁移准备] 已清理目标节点上一次未完成迁移遗留的数据卷：" + "、".join(cleared) + "。\n")
             migrate_project_state(db, candidate, project, target, source_volumes)
             state_transferred = True
             output = start_deployment(candidate, project, target, db)

@@ -93,6 +93,38 @@ def _volume_mapping(source_volumes: list[str], target_volumes: list[str]) -> lis
     return pairs
 
 
+def clear_stale_target_volumes(db, deployment: Deployment, project: Project, target: Node, volume_names: list[str]) -> list[str]:
+    """Remove abandoned migration volumes before a new transfer.
+
+    A failed/cancelled migration can leave copied data on a destination where
+    the project has no active runtime.  Refusing to overwrite is correct, but
+    making an operator find and remove those platform-owned volumes by hand is
+    not.  Never do this when the target has a live/pending release.
+    """
+    active = db.scalar(select(Deployment).where(
+        Deployment.project_id == project.id,
+        Deployment.node_id == target.id,
+        Deployment.id != deployment.id,
+        Deployment.status.in_([DeployStatus.queued, DeployStatus.running, DeployStatus.success]),
+    ).order_by(desc(Deployment.created_at)))
+    if active:
+        raise RuntimeError(f"目标节点仍有该项目的运行或进行中版本 {active.release or active.id[:8]}，不能覆盖其数据卷")
+    names = sorted(set(name for name in volume_names if name.startswith(f"yunzhou-{project.slug}-")))
+    if not names:
+        return []
+    removed: list[str] = []
+    with SSHNode(target) as ssh:
+        for name in names:
+            exists, _ = ssh.run(f"docker volume inspect {shlex.quote(name)} >/dev/null 2>&1", timeout=20)
+            if exists != 0:
+                continue
+            code, output = ssh.run(f"docker volume rm {shlex.quote(name)}", timeout=60)
+            if code:
+                raise RuntimeError(f"无法清理目标节点遗留数据卷 {name}：" + output[-500:])
+            removed.append(name)
+    return removed
+
+
 def migrate_project_state(
     db, deployment: Deployment, project: Project, target: Node, target_volume_names: list[str]
 ) -> list[str]:
