@@ -13,6 +13,7 @@ from fastapi import HTTPException
 
 from ..config import settings
 from ..models import Project
+from ..project_storage import project_root
 
 
 _IMAGE_REFERENCE = re.compile(
@@ -39,7 +40,7 @@ def save_image_source(
     """
     if any(not _ENV_KEY.fullmatch(str(key)) for key in environment):
         raise HTTPException(400, "环境变量名称仅支持字母、数字和下划线，且不能以数字开头")
-    root = Path(settings.upload_root) / project.id
+    root = project_root(project.id) / "source" / "image"
     staging = root / "image-staging"
     current = root / "current"
     versions = root / "versions"

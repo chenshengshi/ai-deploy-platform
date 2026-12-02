@@ -15,6 +15,7 @@ from ..config import decrypt, encrypt, settings
 from ..database import Base, SessionLocal, engine
 from ..experience import contains_corruption, prepare_new_experience
 from ..models import AiConfig, DeploymentExperience, Project, Role, User
+from ..project_storage import migrate_legacy_project_storage
 
 def startup():
     settings.ensure_dirs()
@@ -170,6 +171,10 @@ def startup():
         ))
         connection.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS uq_ai_configs_single_default ON ai_configs (is_default) WHERE is_default = TRUE"))
     with SessionLocal() as db:
+        # Source accepted by older platform versions lived under the program
+        # volume.  Move only live project-owned trees into the external data
+        # volume before any analysis or deployment reads their stored paths.
+        migrate_legacy_project_storage(db)
         # Ship only sanitized cross-project deployment knowledge.  Fresh
         # installations can reuse verified fixes and failure counterexamples
         # without importing users, projects, chats, credentials or secrets.

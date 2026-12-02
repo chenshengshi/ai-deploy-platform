@@ -18,6 +18,7 @@ from ..database import get_db
 from ..config import settings
 from ..models import Deployment, OpenApiDeploymentJob, OpenApiProjectLink, Project, Role, SourceType, User
 from ..project_setup import upload_source
+from ..project_storage import project_root
 from ..project_data.deletion import delete_project
 from ..schemas import OpenApiDeploymentOut, OpenApiImageDeploymentIn
 from .auth import require_open_api_token
@@ -32,7 +33,7 @@ async def _save_image_archive(project_id: str, archive: UploadFile) -> tuple[str
     name = (archive.filename or "image.tar").lower()
     if not name.endswith((".tar", ".tar.gz", ".tgz")):
         raise HTTPException(400, "镜像包应为 docker save 生成的 .tar 或 .tar.gz 文件")
-    root = Path(settings.upload_root) / project_id / "image-archives"
+    root = project_root(project_id) / "image-archives"
     root.mkdir(parents=True, exist_ok=True)
     suffix = ".tar.gz" if name.endswith((".tar.gz", ".tgz")) else ".tar"
     path = root / f"{datetime.now().strftime('%Y%m%d%H%M%S')}-{uuid.uuid4().hex[:8]}{suffix}"
