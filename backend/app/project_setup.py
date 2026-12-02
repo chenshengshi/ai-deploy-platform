@@ -153,9 +153,11 @@ async def upload_source(item_id: str, files: list[UploadFile] = File(...), appen
         "summary": "源码已上传，等待后台 AI 分析。",
         "queued_at": datetime.now(timezone.utc).isoformat(),
     }, ensure_ascii=False)
-    old_versions = sorted((entry for entry in versions.iterdir() if entry.is_dir()), key=lambda entry: entry.name, reverse=True)
-    for obsolete in old_versions[3:]:
-        shutil.rmtree(obsolete, ignore_errors=True)
+    # ``commit_source_version`` owns retention and has already removed old
+    # revisions.  Read the accepted version's parent only for the audit
+    # message; keeping a second, undefined ``versions`` path here caused an
+    # otherwise successful upload to return HTTP 500.
+    old_versions = [entry for entry in version.parent.iterdir() if entry.is_dir()]
     audit(db, user, "upload_source", "project", project.id, f"source updated; {len(files)} files; kept {min(len(old_versions), 3)} previous versions")
     db.commit()
     db.refresh(project)
