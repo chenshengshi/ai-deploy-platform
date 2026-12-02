@@ -118,7 +118,17 @@ def clear_stale_target_volumes(db, deployment: Deployment, project: Project, tar
             exists, _ = ssh.run(f"docker volume inspect {shlex.quote(name)} >/dev/null 2>&1", timeout=20)
             if exists != 0:
                 continue
-            code, output = ssh.run(f"docker volume rm {shlex.quote(name)}", timeout=60)
+            # Docker does not permit removal while a *stopped* historical
+            # data container still references the volume.  The DB check above
+            # established there is no live project release on this node, so
+            # these are abandoned platform migration containers, not a user's
+            # active workload.
+            cleanup = (
+                f"ids=$(docker ps -aq --filter volume={shlex.quote(name)}); "
+                "[ -z \"$ids\" ] || docker rm -f $ids >/dev/null; "
+                f"docker volume rm {shlex.quote(name)}"
+            )
+            code, output = ssh.run(cleanup, timeout=120)
             if code:
                 raise RuntimeError(f"无法清理目标节点遗留数据卷 {name}：" + output[-500:])
             removed.append(name)
