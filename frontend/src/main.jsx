@@ -8587,9 +8587,7 @@ function AiSettingsPanel({ onOpenExperience }) {
           <p>平台会根据真实发布结果自动验证、降级和隔离经验，无需日常人工维护。</p>
         </div>
         <div className="ai-learning-stats">
-          <span><b>{learning?.verified ?? "—"}</b>已验证</span>
-          <span><b>{learning?.candidate ?? "—"}</b>观察中</span>
-          <span><b>{learning?.disabled ?? "—"}</b>已隔离</span>
+          <span><b>{learning?.verified ?? "—"}</b>已验证经验</span>
         </div>
         <button className="ghost" onClick={onOpenExperience}>查看学习详情 <ChevronRight /></button>
       </div>

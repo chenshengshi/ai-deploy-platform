@@ -98,7 +98,7 @@ def deployment_error_signature(error: str) -> tuple[str, str, str]:
 
 
 def remember_deployment_outcome(db, deployment: Deployment) -> DeploymentExperience | None:
-    """Learn only from real outcomes; successful retries become reusable knowledge."""
+    """Retain only repairs proven by a real successful retry."""
     previous = None
     if (deployment.trigger or "").startswith(("ai_autofix_", "ai_watchdog")):
         previous = db.scalars(
@@ -109,16 +109,12 @@ def remember_deployment_outcome(db, deployment: Deployment) -> DeploymentExperie
                 Deployment.created_at < deployment.created_at,
             ).order_by(Deployment.created_at.desc())
         ).first()
-    # A successful retry validates the repair for its predecessor. A failed
-    # retry may expose a new root cause and must be learned under its own
-    # fingerprint rather than incorrectly counting against the old repair.
-    source_error = (
-        previous.error
-        if previous and deployment.status == DeployStatus.success
-        else deployment.error
-    ) or ""
-    if not source_error:
+    # A plain failure is diagnostic evidence, not reusable knowledge. Keep it
+    # on the deployment record only. An experience exists solely after the
+    # platform has repaired a failed release and then verified the new one.
+    if not previous or deployment.status != DeployStatus.success or not previous.error:
         return None
+    source_error = previous.error
     signature, category, sample = deployment_error_signature(source_error)
     item = db.scalar(select(DeploymentExperience).where(DeploymentExperience.signature == signature))
     if not item:
@@ -126,34 +122,22 @@ def remember_deployment_outcome(db, deployment: Deployment) -> DeploymentExperie
         db.add(item)
     else:
         item.occurrences = (item.occurrences or 0) + 1
-    if previous and deployment.status == DeployStatus.success:
-        item.successful_repairs = (item.successful_repairs or 0) + 1
-        item.verified = True
-        item.last_verified_at = datetime.now(timezone.utc)
-        repair_actions = deployment_repair_evidence(deployment.log_text)
-        item.repair_summary = json.dumps({
-            "category": category,
-            "outcome": "verified_success",
-            "repair_trigger": deployment.trigger,
-            "repair_actions": repair_actions,
-            "experience": "优先复用这些真实成功动作，但必须按当前源码重新校验，不能只凭历史结论直接构建",
-            "verification": ["构建完成", "服务启动", "健康检查", "访问验证"],
-            "learned_at": datetime.now(timezone.utc).isoformat(),
-        }, ensure_ascii=False)
-        deployment.log_text = ((deployment.log_text or "") +
-            f"\n[AI学习] 已总结并验证部署经验：{category}；后续同类项目将优先复用，并重新执行全部验证。\n"
-        )[-200_000:]
-    elif (deployment.trigger or "").startswith("ai_autofix_") and deployment.status == DeployStatus.failed:
-        item.failed_repairs = (item.failed_repairs or 0) + 1
-        failed_actions = deployment_repair_evidence(deployment.log_text)
-        if failed_actions and not item.verified:
-            item.repair_summary = json.dumps({
-                "category": category,
-                "outcome": "failed_counterexample",
-                "attempted_actions": failed_actions,
-                "experience": "这些动作未解决当前错误，后续分析不得原样重复，必须结合新的源码或运行证据调整方案",
-                "learned_at": datetime.now(timezone.utc).isoformat(),
-            }, ensure_ascii=False)
+    item.successful_repairs = (item.successful_repairs or 0) + 1
+    item.verified = True
+    item.last_verified_at = datetime.now(timezone.utc)
+    repair_actions = deployment_repair_evidence(deployment.log_text)
+    item.repair_summary = json.dumps({
+        "category": category,
+        "outcome": "verified_success",
+        "repair_trigger": deployment.trigger,
+        "repair_actions": repair_actions,
+        "experience": "优先复用这些真实成功动作，但必须按当前源码重新校验，不能只凭历史结论直接构建",
+        "verification": ["构建完成", "服务启动", "健康检查", "访问验证"],
+        "learned_at": datetime.now(timezone.utc).isoformat(),
+    }, ensure_ascii=False)
+    deployment.log_text = ((deployment.log_text or "") +
+        f"\n[AI学习] 已总结并验证部署经验：{category}；后续同类项目将优先复用，并重新执行全部验证。\n"
+    )[-200_000:]
     prepare_new_experience(item)
     db.commit()
     return item

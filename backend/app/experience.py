@@ -83,7 +83,7 @@ def rank_learning_experiences(rows: Iterable, context: str, limit: int = 30) -> 
     context_tokens = {token for token in TECH_TOKENS if token in context_lower}
     ranked = []
     for row in rows:
-        if not bool(getattr(row, "enabled", True)) or normalized_state(row) in {"deprecated", "quarantined"}:
+        if not bool(getattr(row, "enabled", True)) or not bool(getattr(row, "verified", False)):
             continue
         sample = str(getattr(row, "error_sample", "") or "")
         lesson = str(getattr(row, "repair_summary", "") or "")
@@ -102,13 +102,7 @@ def rank_learning_experiences(rows: Iterable, context: str, limit: int = 30) -> 
         item[0], item[1],
         getattr(getattr(item[2], "updated_at", None), "timestamp", lambda: 0.0)(),
     ), reverse=True)
-    verified = [item[2] for item in ranked if item[1]][: max(10, limit // 2)]
-    counterexamples = [item[2] for item in ranked if not item[1]][: max(8, limit - len(verified))]
-    selected = verified + counterexamples
-    selected.sort(
-        key=lambda row: next(item[0] for item in ranked if item[2] is row), reverse=True
-    )
-    return selected[:limit]
+    return [item[2] for item in ranked[:limit]]
 
 
 def portable_experience(row) -> dict:
