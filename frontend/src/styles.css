@@ -4946,20 +4946,22 @@ tbody tr:last-child td {
   margin: 0 0 5px;
   font-size: 16px;
 }
-.node-default-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  margin-left: 6px;
-  padding: 3px 6px;
-  border-radius: 999px;
-  color: #8b6700;
-  background: #fff6d7;
-  font-size: 10px;
-  font-weight: 600;
-  vertical-align: 2px;
+.node-default-star {
+  display: inline-grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  margin-left: -6px;
+  border: 0;
+  border-radius: 8px;
+  color: #9aa7ba;
+  background: transparent;
+  cursor: pointer;
 }
-.node-default-badge svg { width: 11px; height: 11px; fill: currentColor; }
+.node-default-star:hover { color: #b78300; background: #fff8e5; }
+.node-default-star.active { color: #b78300; background: #fff6d7; cursor: default; }
+.node-default-star svg { width: 16px; height: 16px; }
+.node-default-star.active svg { fill: currentColor; }
 .node-card-horizontal > p,
 .node-card-horizontal .node-identity > p {
   font-size: 12px;
@@ -4991,7 +4993,7 @@ tbody tr:last-child td {
   font-size: 11px;
 }
 .node-card-horizontal .node-actions {
-  grid-template-columns: 1fr 1fr 1fr 70px;
+  grid-template-columns: 1fr 1fr 70px;
   gap: 7px;
   margin-top: 9px;
 }

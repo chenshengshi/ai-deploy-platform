@@ -5818,13 +5818,21 @@ function Nodes() {
                     <div className="stat-icon cyan">
                       <Server />
                     </div>
+                    <button
+                      className={`node-default-star ${x.is_default ? "active" : ""}`}
+                      disabled={x.is_default}
+                      onClick={() => makeDefault(x)}
+                      title={x.is_default ? "当前默认部署服务器" : "设为默认部署服务器"}
+                    >
+                      <Star />
+                    </button>
                     <Badge
                       status={
                         x.last_status === "online" ? "success" : x.last_status
                       }
                     />
                   </div>
-                  <h3>{x.name} {x.is_default && <span className="node-default-badge"><Star />默认部署</span>}</h3>
+                  <h3>{x.name}</h3>
                   <p>
                     {x.username}@
                     {x.host === "host.docker.internal"
@@ -5893,10 +5901,6 @@ function Nodes() {
                     <div className="node-error">{x.last_error}</div>
                   )}
                   <div className="node-actions">
-                    <button className="ghost" disabled={x.is_default} onClick={() => makeDefault(x)} title="开放接口未传 node_id 时将使用此服务器">
-                      <Star />
-                      {x.is_default ? "默认部署" : "设为默认"}
-                    </button>
                     <button className="ghost" onClick={() => setEditing(x)}>
                       <Settings />
                       编辑
