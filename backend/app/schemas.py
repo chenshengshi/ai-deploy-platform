@@ -144,6 +144,8 @@ class UserOut(ORM):
     locked_until: datetime | None = None
     last_login_at: datetime | None = None
     last_login_ip: str = ""
+    last_active_at: datetime | None = None
+    online: bool = False
     created_at: datetime
     project_count: int = 0
     project_scope: str = "owned"

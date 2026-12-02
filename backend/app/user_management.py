@@ -1,7 +1,7 @@
 """Dashboard and administrator-only account management routes."""
 
 import json
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import desc, func, select
@@ -44,6 +44,9 @@ def dashboard(db: Session = Depends(get_db), user: User = Depends(current_user))
 @router.get("/api/users", response_model=list[UserOut])
 def list_users(db: Session = Depends(get_db), _: User = Depends(require(Role.admin))):
     users = db.scalars(select(User).order_by(User.created_at)).all()
+    policy = get_security_config(db)
+    online_window = timedelta(minutes=max(1, min(5, int(policy.session_timeout_minutes or 5))))
+    now = datetime.now(timezone.utc)
     projects = db.scalars(select(Project).order_by(Project.name, Project.created_at)).all()
     owned: dict[str, list[Project]] = {}
     for project in projects:
@@ -55,12 +58,17 @@ def list_users(db: Session = Depends(get_db), _: User = Depends(require(Role.adm
             shared.setdefault(access.user_id, []).append(project_by_id[access.project_id])
     result = []
     for item in users:
+        active_at = item.last_active_at
+        if active_at and not active_at.tzinfo:
+            active_at = active_at.replace(tzinfo=timezone.utc)
+        online = bool(item.active and active_at and now - active_at <= online_window)
         visible = projects if item.role == Role.admin else list({project.id: project for project in [*owned.get(item.id, []), *shared.get(item.id, [])]}.values())
         permission = "管理全部" if item.role == Role.admin else ("只读" if item.role == Role.viewer else "管理")
         result.append({
             "id": item.id, "username": item.username, "display_name": item.display_name, "role": item.role,
             "active": item.active, "failed_login_attempts": item.failed_login_attempts, "locked_until": item.locked_until,
-            "last_login_at": item.last_login_at, "last_login_ip": item.last_login_ip, "created_at": item.created_at,
+            "last_login_at": item.last_login_at, "last_login_ip": item.last_login_ip, "last_active_at": item.last_active_at,
+            "online": online, "created_at": item.created_at,
             "project_count": len(visible), "project_scope": "all" if item.role == Role.admin else "owned",
             "projects": [{"id": project.id, "name": project.name, "slug": project.slug, "permission": permission} for project in visible],
         })

@@ -77,6 +77,7 @@ def login(body: LoginIn, request: Request, response: Response, db: Session = Dep
     user.locked_until = None
     user.last_login_at = now
     user.last_login_ip = source_ip
+    user.last_active_at = now
     audit(db, user, "login", "auth", detail=json.dumps({"username": user.username, "ip": source_ip, "result": "登录成功"}, ensure_ascii=False))
     db.commit()
     access_token = token_for(user, policy.session_timeout_minutes)
@@ -90,6 +91,17 @@ def login(body: LoginIn, request: Request, response: Response, db: Session = Dep
 @router.get("/api/auth/me", response_model=UserOut)
 def me(user: User = Depends(current_user)):
     return user
+
+
+@router.post("/api/auth/heartbeat")
+def heartbeat(db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """Record an active browser page without extending the signed session."""
+    now = datetime.now(timezone.utc)
+    previous = user.last_active_at
+    if not previous or (now - (previous if previous.tzinfo else previous.replace(tzinfo=timezone.utc))).total_seconds() >= 30:
+        user.last_active_at = now
+        db.commit()
+    return {"ok": True}
 
 
 @router.post("/api/auth/logout")

@@ -478,6 +478,19 @@ function App() {
     };
   }, []);
   useEffect(() => {
+    if (!me?.id) return undefined;
+    const heartbeat = () => {
+      if (!document.hidden) api("/auth/heartbeat", { method: "POST" }).catch(() => {});
+    };
+    heartbeat();
+    const timer = setInterval(heartbeat, 60000);
+    document.addEventListener("visibilitychange", heartbeat);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", heartbeat);
+    };
+  }, [me?.id]);
+  useEffect(() => {
     const stopNumberWheel = (event) => {
       const target = event.target;
       if (target instanceof HTMLInputElement && target.type === "number") {
@@ -6157,6 +6170,14 @@ function NodeModal({ node, onClose, onDone, notify }) {
   );
 }
 
+function userActivityState(user) {
+  if (!user.active) return { label: "已停用", tone: "danger" };
+  if (user.locked_until && new Date(user.locked_until) > new Date()) return { label: "已锁定", tone: "danger" };
+  if (user.online) return { label: "在线", tone: "success" };
+  if (!user.last_login_at) return { label: "未登录", tone: "muted" };
+  return { label: "离线", tone: "muted" };
+}
+
 function UsersPage() {
   const [items, setItems] = useState([]),
     [show, setShow] = useState(false),
@@ -6209,9 +6230,9 @@ function UsersPage() {
                 <th>角色</th>
                 <th>项目</th>
                 <th>状态</th>
-                <th>创建时间</th>
                 <th>最近登录</th>
                 <th>登录 IP</th>
+                <th>创建时间</th>
                 <th>操作</th>
               </tr>
             </thead>
@@ -6236,17 +6257,10 @@ function UsersPage() {
                       <ChevronRight />
                     </button>
                   </td>
-                  <td>
-                    <span
-                      className={"badge " + (!x.active ? "muted" : (x.locked_until && new Date(x.locked_until) > new Date()) ? "danger" : "success")}
-                    >
-                      <i />
-                      {!x.active ? "停用" : (x.locked_until && new Date(x.locked_until) > new Date()) ? "已锁定" : x.failed_login_attempts ? `失败 ${x.failed_login_attempts} 次` : "正常"}
-                    </span>
-                  </td>
-                  <td>{time(x.created_at)}</td>
+                  <td>{(() => { const state = userActivityState(x); return <span className={`badge ${state.tone}`}><i />{state.label}</span>; })()}</td>
                   <td>{time(x.last_login_at)}</td>
                   <td><code>{x.last_login_ip || "—"}</code></td>
+                  <td>{time(x.created_at)}</td>
                   <td>
                     {(x.failed_login_attempts > 0 || (x.locked_until && new Date(x.locked_until) > new Date())) && (
                       <button className="ghost user-edit" onClick={(event) => unlock(event, x)}>
