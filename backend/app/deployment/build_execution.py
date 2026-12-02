@@ -2363,6 +2363,19 @@ def central_build_and_distribute(
         # deployments concurrently. Cleanup is scheduled separately and only
         # runs when the deployment queue is idle.
         for service_index, (service_name, service_command) in enumerate(build_commands, start=1):
+            # A Node backend often has no separate compile command: its
+            # dependency installation and application build happen inside the
+            # final Docker build.  Keep that work visible as “后端 API” rather
+            # than making the progress view look as if only the frontend was
+            # built.  The image write itself still remains in the packaging
+            # stream below.
+            service_hint = str(service_name).lower()
+            api_service = any(token in service_hint for token in ("api", "backend", "server"))
+            if api_service:
+                log(
+                    deployment.id,
+                    f"[构建通道] api|后端 API|开始|{datetime.now(timezone.utc).isoformat()}\n",
+                )
             # Dependency compilation remains fully concurrent. Only the final
             # classic-Docker image write is serialized per builder node;
             # concurrent commits against this node's shared containerd store
@@ -2452,10 +2465,20 @@ def central_build_and_distribute(
                     pid_prefix=f"yunzhou-build-{service_index}-multistage-retry",
                 )
             if code:
+                if api_service:
+                    log(
+                        deployment.id,
+                        f"[构建通道] api|后端 API|失败|{datetime.now(timezone.utc).isoformat()}\n",
+                    )
                 if code == 1 and not output.strip():
                     raise RuntimeError(f"{service_name} 等待镜像构建队列超时，平台已释放本次任务，请稍后安全重试。")
                 raise RuntimeError(f"{service_name} 镜像构建失败：" + output[-2000:])
             log(deployment.id, f"[平台构建] {service_name} 镜像封装完成，已释放提交锁。\n")
+            if api_service:
+                log(
+                    deployment.id,
+                    f"[构建通道] api|后端 API|完成|{datetime.now(timezone.utc).isoformat()}\n",
+                )
         distribution_label = "本机加载" if builder.id == target.id else "镜像分发"
         log(
             deployment.id,
