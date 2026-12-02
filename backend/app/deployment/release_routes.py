@@ -34,6 +34,18 @@ from .view_service import deployment_view, make_deployment_plan
 router = APIRouter()
 
 
+def _project_has_managed_state(project: Project) -> bool:
+    """Whether changing nodes requires the project migration workflow."""
+    analysis = project.source_analysis or {}
+    resources = analysis.get("data_resources") or analysis.get("resources") or []
+    if any(any(word in str(row).lower() for word in ("mysql", "postgres", "redis", "mongo", "minio", "volume", "upload", "content")) for row in resources):
+        return True
+    environment = str(project.managed_env_text or "").upper()
+    return any(marker in environment for marker in (
+        "_DB_PASSWORD=", "MYSQL_ROOT_PASSWORD=", "POSTGRES_PASSWORD=", "REDIS_PASSWORD=",
+    ))
+
+
 def plan_log(plan: dict) -> str:
     port = plan["port_mode"] if plan["host_port"] is None else f"{plan['host_port']} → {plan['container_port'] or '待识别'}"
     lines = [
@@ -110,6 +122,23 @@ def _deploy(
     if source_phase == "failed":
         raise HTTPException(409, "源码处理失败，请先在“源码管理”中查看原因并重新分析")
     require_reachable_node(node, db)
+    # A normal release compiles source and may create a fresh managed data
+    # stack.  It must never be used as an accidental cross-node migration for
+    # a stateful project, because that can start an empty database on the
+    # selected node.  The dedicated migration flow copies volumes and reuses
+    # the verified release instead.
+    current_elsewhere = db.scalar(select(Deployment).where(
+        Deployment.project_id == project.id,
+        Deployment.node_id != node.id,
+        Deployment.status == DeployStatus.success,
+    ).order_by(Deployment.created_at.desc()))
+    if trigger != "node_migration" and current_elsewhere and _project_has_managed_state(project):
+        source_node = db.get(Node, current_elsewhere.node_id)
+        raise HTTPException(
+            409,
+            f"项目当前在“{source_node.name if source_node else '原服务器'}”运行并包含数据资源；"
+            "不能直接发布到其他服务器，请在项目设置中使用“迁移项目”。",
+        )
     active = db.scalar(select(Deployment).where(
         Deployment.project_id == project.id,
         Deployment.node_id == node.id,

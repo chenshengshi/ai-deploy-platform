@@ -12,6 +12,7 @@ import { createRoot } from "react-dom/client";
 import { createPortal } from "react-dom";
 import {
   Activity,
+  ArrowRightLeft,
   ArrowUp,
   Bot,
   Boxes,
@@ -42,6 +43,7 @@ import {
   ShieldCheck,
   Star,
   Square,
+  Sparkles,
   Tag,
   Terminal,
   Trash2,
@@ -3430,15 +3432,15 @@ function ProjectDetail({
                 这里保存长期设置；每次发布实际使用的端口和状态请到“发布记录”查看。
               </span>
             </div>
-            <div className="toolbar-actions">
+            <div className="project-config-actions">
               {canEdit && latestSuccessfulDeployment && (
-                <button className="ghost" onClick={openProjectMigration}>
-                  <Server />迁移项目
+                <button className="ghost project-action-button" onClick={openProjectMigration}>
+                  <ArrowRightLeft />迁移项目
                 </button>
               )}
               {canEdit && (
-                <button className="ghost" disabled={integrationLoading} onClick={() => analyzeIntegrations(deploymentMode, true)}>
-                  {integrationLoading ? <LoaderCircle className="spin" /> : <Bot />}
+                <button className="ghost project-action-button" disabled={integrationLoading} onClick={() => analyzeIntegrations(deploymentMode, true)}>
+                  {integrationLoading ? <LoaderCircle className="spin" /> : <Sparkles />}
                   {integrationLoading ? "正在分析..." : "重新分析项目"}
                 </button>
               )}
@@ -3850,15 +3852,17 @@ function ProjectDetail({
         />
       )}{" "}
       {projectMigrationOpen && (
-        <Modal title="迁移项目到其他服务器" onClose={() => !projectMigrationBusy && setProjectMigrationOpen(false)}>
-          <div className="form-stack">
-            <p className="modal-hint">将停机迁移应用服务、项目数据资源与持久化数据卷；目标节点验证通过后才切换访问入口。</p>
-            <div className="inline-alert info">
-              <div>
-                <b>本次迁移范围</b>
-                <span>应用服务：{projectApplicationContainerCount || "待运行状态刷新"} 个；数据资源：{projectDataLabels.length ? projectDataLabels.join("、") : "未识别到平台托管数据服务"}。</span>
-              </div>
+        <Modal className="project-migration-modal" title="迁移项目" onClose={() => !projectMigrationBusy && setProjectMigrationOpen(false)}>
+          <div className="project-migration-dialog">
+            <div className="project-migration-lead">
+              <span><ArrowRightLeft /></span>
+              <div><b>迁移到另一台服务器</b><small>迁移期间会短暂停机；目标节点验证通过后，平台才切换访问入口。</small></div>
             </div>
+            <section className="project-migration-scope">
+              <div><small>应用服务</small><b>{projectApplicationContainerCount || "—"} <em>个</em></b></div>
+              <div><small>数据资源</small><b>{projectDataLabels.length ? projectDataLabels.join("、") : "无"}</b></div>
+              <p>将同步项目数据卷、发布配置与当前已验证版本。</p>
+            </section>
             <Field label="目标服务器">
               <select value={projectMigrationTarget} disabled={projectMigrationBusy || !projectMigrationNodes.length} onChange={(event) => {
                 const next = event.target.value;
@@ -3869,8 +3873,8 @@ function ProjectDetail({
                 {projectMigrationNodes.map((item) => <option key={item.id} value={item.id}>{item.name} · {item.last_status}</option>)}
               </select>
             </Field>
-            {projectMigrationBusy && <div className="inline-alert info"><LoaderCircle className="spin" /><span>正在核对目标节点、应用服务和数据资源…</span></div>}
-            {projectMigrationPreview && <div className={`inline-alert ${projectMigrationPreview.ready ? "success" : "warning"}`}>
+            {projectMigrationBusy && <div className="migration-checking"><LoaderCircle className="spin" /><span>正在核对目标服务器和迁移范围…</span></div>}
+            {projectMigrationPreview && <div className={`migration-preview ${projectMigrationPreview.ready ? "ready" : "warning"}`}>
               <div>
                 <b>{projectMigrationPreview.ready ? "可以停机迁移" : "暂不能迁移"}</b>
                 <span>{projectMigrationPreview.message}</span>
@@ -3880,7 +3884,7 @@ function ProjectDetail({
             <div className="modal-actions">
               <button className="ghost" disabled={projectMigrationBusy} onClick={() => setProjectMigrationOpen(false)}>取消</button>
               <button className="primary" disabled={projectMigrationBusy || !projectMigrationPreview?.ready} onClick={startProjectMigration}>
-                {projectMigrationBusy ? <LoaderCircle className="spin" /> : <Server />}确认停机迁移
+                {projectMigrationBusy ? <LoaderCircle className="spin" /> : <ArrowRightLeft />}确认迁移
               </button>
             </div>
           </div>

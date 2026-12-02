@@ -17,13 +17,14 @@ from ..ai import deployment_followup, understand
 from ..audit import audit
 from ..config import decrypt, encrypt
 from ..deployment.runtime_snapshot import runtime_snapshot
+from ..deployment.node_migration import migrate_node, migration_preview
 from ..deployment.view_service import deployment_view, make_deployment_plan
 from ..deployer import remove_project_managed_data_service
 from ..models import AiConfig, ChatMessage, ChatSession, DeployStatus, Deployment, Node, Project, ProjectAccess, Role, User
 from ..project_data.database_operations import _execute_project_data_change, _execute_project_migrations, _project_migration_plan, _query_project_database
 from ..project_data.integration_analysis import _runtime_service_versions
 from ..project_data.sql_safety import extract_direct_sql, is_high_risk_sql, sql_kind
-from ..schemas import ChatIn, ChatOut
+from ..schemas import ChatIn, ChatOut, NodeMigrationIn
 from .diagnostics import deployment_from_message_url, diagnose_blank_frontend
 from .external_services import extract_external_mysql_config
 from .intents import action_is_negated, explicit_project_match, fallback_action_from_message, fuzzy_project_match, is_confirmation, normalize_message
@@ -785,6 +786,56 @@ def chat_service(
             f"服务器：{target_node.name if target_node else '服务器记录已移除'}；版本：{latest.release or '尚未生成'}。{error_hint}",
             deployment_id=latest.id, action="answer", project_id=project_id,
             node_id=latest.node_id, intent=None,
+        )
+    # Node relocation is deliberately distinct from a release.  It reuses the
+    # verified version and copies state; a normal deploy would rebuild source
+    # and can create an empty database on another server.
+    node_migration_payload = None
+    if body.intent and body.intent.startswith("node-migrate:"):
+        try:
+            node_migration_payload = json.loads(base64.urlsafe_b64decode(body.intent.split(":", 1)[1].encode()).decode())
+        except Exception:
+            node_migration_payload = None
+    migration_words = ("迁移", "搬迁", "切换服务器", "换服务器", "转移")
+    sql_migration_words = ("表结构", "sql", "数据库结构", "迁移文件")
+    wants_node_migration = (
+        decision.get("action") == "node_migrate"
+        or node_migration_payload is not None
+        or (any(word in body.message for word in migration_words) and not any(word in body.message.lower() for word in sql_migration_words))
+    )
+    if node_migration_payload and confirmed:
+        target_project = db.get(Project, node_migration_payload.get("project_id"))
+        target_node = db.get(Node, node_migration_payload.get("node_id"))
+        current = db.get(Deployment, node_migration_payload.get("deployment_id"))
+        if not target_project or not target_node or not current:
+            return respond("待迁移项目、版本或目标服务器已变化，请重新发起迁移。", action="none", intent=None)
+        created = migrate_node(current.id, NodeMigrationIn(node_id=target_node.id), db, user)
+        return respond(
+            f"已开始迁移“{target_project.name}”到“{target_node.name}”。平台将复用当前已验证版本并同步数据资源，验证通过后才切换入口。",
+            deployment_id=created.id, action="node_migrate", project_id=target_project.id, node_id=target_node.id, intent=None,
+        )
+    if wants_node_migration:
+        target_project = db.get(Project, project_id) if project_id else None
+        target_node = db.get(Node, node_id) if node_id else None
+        if not target_project or not target_node:
+            missing = "项目和目标服务器" if not target_project and not target_node else ("项目" if not target_project else "目标服务器")
+            return respond(f"迁移不会重新发布源码。请选择{missing}后，我会先列出迁移范围。", action="node_migrate", project_id=project_id, node_id=node_id, intent="node-migrate")
+        current = db.scalar(select(Deployment).where(
+            Deployment.project_id == target_project.id, Deployment.status == DeployStatus.success,
+        ).order_by(Deployment.created_at.desc()))
+        if not current:
+            return respond(f"“{target_project.name}”没有已验证的运行版本，不能迁移。", action="none", project_id=target_project.id, node_id=target_node.id, intent=None)
+        preview = migration_preview(current.id, target_node.id, db, user)
+        payload = base64.urlsafe_b64encode(json.dumps({
+            "project_id": target_project.id, "node_id": target_node.id, "deployment_id": current.id,
+        }, ensure_ascii=False).encode()).decode()
+        state = "、".join(preview.get("state_resources") or []) or "应用服务与发布配置"
+        return respond(
+            f"将迁移“{target_project.name}”到“{target_node.name}”，不会重新分析源码或构建镜像。\n"
+            f"迁移范围：{state}。\n"
+            "迁移会短暂停机；目标节点验证通过后才切换入口。回复“确认迁移”开始。",
+            action="confirm_node_migration", project_id=target_project.id, node_id=target_node.id,
+            intent="node-migrate:" + payload,
         )
     # A status question such as “部署成功了吗/发布用了多久” contains the
     # same nouns as an execution request.  Trust the model's explicit answer

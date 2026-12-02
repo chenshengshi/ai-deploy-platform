@@ -56,6 +56,20 @@ def stop_deployment_action(item_id: str, db: Session, user: User) -> dict:
                         db.delete(replica)
             db.flush()
         output = stop_deployment(item, db.get(Project, item.project_id), db.get(Node, item.node_id), preserve_runtime=bool(protected_runtime))
+        # A user may cancel a node migration after the old node has already
+        # been deliberately stopped to obtain a consistent volume snapshot.
+        # Cancellation must restore that source before reporting success;
+        # otherwise a harmless click on “停止” leaves the original project
+        # offline.  The log marker is written immediately after the source
+        # stop, so an early build-stage cancellation does not touch it.
+        if (
+            item.trigger == "node_migration"
+            and previous in (DeployStatus.queued, DeployStatus.running)
+            and "[节点迁移] 原节点应用和平台托管数据服务已停止" in (item.log_text or "")
+        ):
+            from .node_migration_state import restore_migration_source
+            restore_migration_source(db, item, db.get(Project, item.project_id))
+            output += "；已恢复原节点服务"
         if protected_runtime:
             restored = start_deployment(protected_runtime, db.get(Project, protected_runtime.project_id), db.get(Node, protected_runtime.node_id), db)
             output += "；已核验并恢复原线上版本（" + restored + "）"
