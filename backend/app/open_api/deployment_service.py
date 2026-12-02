@@ -16,6 +16,7 @@ from ..deployment.release_routes import deploy_from_open_api
 from ..deployment.image_cleanup import verify_registry_tag
 from ..models import DeploymentSettings, Node, OpenApiDeploymentJob, OpenApiProjectLink, Project, User
 from ..node_defaults import default_deployment_node
+from ..project_data.integration_analysis import analyze_project_integrations_service
 from ..schemas import DeployIn
 from ..ssh import SSHNode
 from .image_source import save_image_source
@@ -69,6 +70,44 @@ def run_archive_deployment(job_id: str, user_id: str) -> None:
             job.status, job.stage = "validating", "镜像已校验，正在准备发布"
             db.commit()
             job.status, job.stage = "queued", "正在加入发布队列"
+            db.commit()
+            deployment = deploy_from_open_api(
+                project.id,
+                DeployIn(node_id=job.node_id),
+                db,
+                user,
+                publisher_label=project.external_source_name,
+            )
+            job.deployment_id = deployment.id
+            job.status, job.stage = "queued", "已进入发布队列"
+            db.commit()
+        except Exception as exc:
+            db.rollback()
+            job = db.get(OpenApiDeploymentJob, job_id)
+            if job:
+                detail = exc.detail if isinstance(exc, HTTPException) else str(exc)
+                job.status, job.stage, job.error = "failed", "处理失败", str(detail)[:2000]
+                db.commit()
+
+
+def run_source_deployment(job_id: str, user_id: str) -> None:
+    """Analyse an external source upload, then publish it to its default node."""
+    with SessionLocal() as db:
+        job = db.get(OpenApiDeploymentJob, job_id)
+        if not job:
+            return
+        project, user = db.get(Project, job.project_id), db.get(User, user_id)
+        if not project or not user:
+            job.status, job.stage, job.error = "failed", "初始化失败", "关联项目或发布用户不存在"
+            db.commit()
+            return
+        try:
+            job.status, job.stage = "analyzing", "正在分析源码"
+            db.commit()
+            result = analyze_project_integrations_service(project.id, db, user)
+            if result.get("phase") != "completed":
+                raise RuntimeError(str(result.get("error") or "源码分析未完成"))
+            job.status, job.stage = "queued", "分析完成，正在加入发布队列"
             db.commit()
             deployment = deploy_from_open_api(
                 project.id,

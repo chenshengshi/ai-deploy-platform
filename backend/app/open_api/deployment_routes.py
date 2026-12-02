@@ -22,7 +22,7 @@ from ..project_storage import project_root
 from ..project_data.deletion import delete_project
 from ..schemas import OpenApiDeploymentOut, OpenApiImageDeploymentIn
 from .auth import require_open_api_token
-from .deployment_service import default_node, linked_project, project_slug, run_archive_deployment
+from .deployment_service import default_node, linked_project, project_slug, run_archive_deployment, run_source_deployment
 from .image_source import save_image_source, validate_image_reference
 
 
@@ -179,7 +179,7 @@ async def submit_archive_deployment(
     audit(db, owner, "open_api_submit", "open_api_deployment", job.id, f"{external_project_id} -> {project.name}")
     db.commit()
     db.refresh(job)
-    tasks.add_task(run_archive_deployment, job.id, owner.id)
+    tasks.add_task(run_source_deployment, job.id, owner.id)
     return _job_view(db, job, external_project_id)
 
 
