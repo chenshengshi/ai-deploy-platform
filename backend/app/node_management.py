@@ -7,7 +7,7 @@ import shlex
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from .audit import audit
@@ -15,7 +15,7 @@ from .auth import current_user, require
 from .config import decrypt, encrypt
 from .database import get_db
 from .deployer import platform_gateway_node
-from .models import DeploymentSettings, Node, Role, User
+from .models import Deployment, DeploymentSettings, DeployStatus, Node, OpenApiDeploymentJob, Project, Role, User
 from .proxy import get_proxy_config, proxy_with_auth, redact_proxy
 from .deployment.settings import get_deployment_settings
 from .schemas import NodeIn, NodeOut, NodeTest, NodeUpdate
@@ -319,7 +319,48 @@ def delete_node(item_id: str, db: Session = Depends(get_db), user: User = Depend
     settings = db.get(DeploymentSettings, "default")
     if settings and settings.default_node_id == item.id:
         raise HTTPException(409, "请先将另一台服务器设为默认发布服务器，再删除当前节点")
-    db.delete(item)
-    audit(db, user, "delete_node", "node", item_id)
+    active = db.scalars(select(Deployment).where(
+        Deployment.node_id == item.id,
+        Deployment.status.in_((DeployStatus.queued, DeployStatus.running, DeployStatus.success)),
+    )).all()
+    if active:
+        names = sorted({(db.get(Project, deployment.project_id).name if db.get(Project, deployment.project_id) else deployment.project_id) for deployment in active})
+        raise HTTPException(409, "该节点仍有运行中的项目，请先停止后再删除：" + "、".join(names[:8]))
+    stopped_records = db.scalars(select(Deployment).where(Deployment.node_id == item.id)).all()
+    open_api_job_count = db.scalar(select(func.count()).select_from(OpenApiDeploymentJob).where(OpenApiDeploymentJob.node_id == item.id)) or 0
+    # Delete through SQL, rather than deleting ORM objects one by one.  Node has
+    # a bidirectional Deployment relationship, and SQLAlchemy otherwise tries to
+    # null ``deployments.node_id`` while removing the node (that column is NOT
+    # NULL).  Database cascades clean the deployment-owned rows safely.
+    db.execute(delete(OpenApiDeploymentJob).where(OpenApiDeploymentJob.node_id == item.id))
+    db.execute(delete(Deployment).where(Deployment.node_id == item.id))
+    db.execute(delete(Node).where(Node.id == item.id))
+    audit(db, user, "delete_node", "node", item_id, f"已清理 {len(stopped_records)} 条已停止发布记录、{open_api_job_count} 条开放接口任务记录")
     db.commit()
     return {"ok": True}
+
+
+@router.get("/api/nodes/{item_id}/delete-preview")
+def node_delete_preview(item_id: str, db: Session = Depends(get_db), _: User = Depends(require(Role.admin))):
+    item = db.get(Node, item_id)
+    if not item:
+        raise HTTPException(404, "节点不存在")
+    records = db.scalars(select(Deployment).where(Deployment.node_id == item.id).order_by(Deployment.created_at.desc())).all()
+    active_statuses = {DeployStatus.queued, DeployStatus.running, DeployStatus.success}
+    active = []
+    for deployment in records:
+        if deployment.status not in active_statuses:
+            continue
+        project = db.get(Project, deployment.project_id)
+        active.append({
+            "project_id": deployment.project_id,
+            "project_name": project.name if project else "已删除项目",
+            "status": deployment.status.value,
+            "release": deployment.release,
+        })
+    return {
+        "node_id": item.id,
+        "can_delete": not active,
+        "active_projects": active,
+        "stopped_record_count": len(records) - len(active),
+    }

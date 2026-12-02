@@ -58,6 +58,7 @@ import Modal from "./components/Modal";
 import { Badge, Empty, Field, PortInput, Toast, statusText } from "./components/Primitives";
 import ProjectDeleteDialog from "./components/ProjectDeleteDialog";
 import QuickReleaseDialog from "./components/QuickReleaseDialog";
+import ProjectSourceManager from "./components/ProjectSourceManager";
 import ProjectRuntime from "./components/runtime/ProjectRuntime";
 import { dataContainerPattern } from "./components/runtime/runtimeUtils";
 import { DeploymentTable, ProjectDeploymentGroup } from "./components/releases/ReleaseList";
@@ -2736,6 +2737,7 @@ function ProjectDetail({
     [showGatewaySnapshot, setShowGatewaySnapshot] = useState(false),
     [showGatewaySettings, setShowGatewaySettings] = useState(false),
     [showDomainConfig, setShowDomainConfig] = useState(false),
+    [sourceUpdateProject, setSourceUpdateProject] = useState(null),
     [rollbackConfirm, setRollbackConfirm] = useState(null),
     [busy, setBusy] = useState(false),
     [saving, setSaving] = useState(false),
@@ -3347,6 +3349,10 @@ function ProjectDetail({
           <ShieldCheck />
           数据资源 {projectRunningDataContainerCount > 0 && <em>{projectRunningDataContainerCount}</em>}
         </button>
+        <button className={tab === "source" ? "active" : ""} onClick={() => setTab("source")}>
+          <FolderGit2 />
+          源码管理
+        </button>
         <button
           className={tab === "deployments" ? "active" : ""}
           onClick={() => setTab("deployments")}
@@ -3702,6 +3708,13 @@ function ProjectDetail({
           onRefresh={loadDataResources}
           notify={notify}
         />
+      ) : tab === "source" ? (
+        <ProjectSourceManager
+          project={project}
+          analysis={integrationAnalysis || project.source_analysis}
+          canEdit={canEdit}
+          onUpdate={() => setSourceUpdateProject(project)}
+        />
       ) : (
         <div className="project-release-list">
           {deployments === null ? (
@@ -3769,6 +3782,18 @@ function ProjectDetail({
           }}
         />
       )}{" "}
+      {sourceUpdateProject && (
+        <QuickReleaseDialog
+          project={sourceUpdateProject}
+          notify={notify}
+          onClose={() => setSourceUpdateProject(null)}
+          onQueued={() => setSourceUpdateProject((current) => current ? { ...current, source_analysis: { ...(current.source_analysis || {}), status: "queued", progress: 5 } } : current)}
+          onProjectRefresh={(current) => {
+            setIntegrationAnalysis(current.source_analysis || null);
+            onUpdated?.(current);
+          }}
+        />
+      )}
       {projectStopConfirm && (
         <ConfirmDialog
           title="停止项目"
@@ -5772,6 +5797,14 @@ function Nodes() {
       notify(e.message, "error");
     }
   };
+  const requestRemove = async (x) => {
+    try {
+      const preview = await api(`/nodes/${x.id}/delete-preview`);
+      setDeleting({ node: x, preview });
+    } catch (e) {
+      notify(e.message, "error");
+    }
+  };
   const remove = async (x) => {
     try {
       await api(`/nodes/${x.id}`, { method: "DELETE" });
@@ -5911,7 +5944,7 @@ function Nodes() {
                     </button>
                     <button
                       className="danger-button"
-                      onClick={() => setDeleting(x)}
+                      onClick={() => requestRemove(x)}
                     >
                       <X />
                       删除
@@ -5961,10 +5994,17 @@ function Nodes() {
         <ConfirmDialog
           danger
           title="删除服务器节点"
-          text={`确定删除“${deleting.name}”吗？`}
-          confirmText="删除节点"
+          text={deleting.preview.can_delete
+            ? `确定删除“${deleting.node.name}”吗？`
+            : `“${deleting.node.name}”仍有运行中的项目`}
+          description={deleting.preview.can_delete
+            ? (deleting.preview.stopped_record_count
+              ? `该节点上的 ${deleting.preview.stopped_record_count} 条已停止发布记录将一并清理。`
+              : "该节点没有运行中的项目，可以安全删除。")
+            : `请先停止：${deleting.preview.active_projects.map((item) => item.project_name).join("、")}。停止后再删除节点。`}
+          confirmText={deleting.preview.can_delete ? "删除节点" : "我知道了"}
           onClose={() => setDeleting(null)}
-          onConfirm={() => remove(deleting)}
+          onConfirm={() => deleting.preview.can_delete ? remove(deleting.node) : setDeleting(null)}
         />
       )}
     </>
