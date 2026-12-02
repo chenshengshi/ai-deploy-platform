@@ -173,7 +173,9 @@ async def submit_archive_deployment(
     # Reuse the browser upload path so ZIP safety and source-version retention
     # are exactly the same for external callers and human users.
     archive.filename = "source.zip"
-    await upload_source(project.id, [archive], db=db, user=owner)
+    # The browser route receives ``upload_id`` from FastAPI.  The open API
+    # calls this service directly, so it must provide its own isolated batch.
+    await upload_source(project.id, [archive], upload_id=f"open-{uuid.uuid4().hex}", db=db, user=owner)
     job = OpenApiDeploymentJob(token_id=token.id, project_id=project.id, node_id=node.id)
     db.add(job)
     audit(db, owner, "open_api_submit", "open_api_deployment", job.id, f"{external_project_id} -> {project.name}")
