@@ -172,13 +172,13 @@ def startup():
         ))
         connection.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS uq_ai_configs_single_default ON ai_configs (is_default) WHERE is_default = TRUE"))
     with SessionLocal() as db:
-        # Preserve the target directory of projects released before stable
-        # directory ownership was introduced.  New projects use their slug;
-        # this one-time backfill deliberately keeps existing running paths.
+        # The runtime directory is an immutable project identifier, never a
+        # display name.  Existing server folders are migrated separately
+        # before this value is switched, so later renames cannot create a
+        # second runtime tree.
         changed_runtime_directories = False
         for project in db.scalars(select(Project).where(Project.runtime_directory == "")).all():
-            legacy = re.sub(r"[^\w.-]+", "-", (project.name or "").strip(), flags=re.UNICODE).strip("-.")
-            project.runtime_directory = (legacy or project.slug)[:80]
+            project.runtime_directory = project.slug[:80]
             changed_runtime_directories = True
         if changed_runtime_directories:
             db.commit()
