@@ -173,13 +173,13 @@ def execute_node_migration(deployment_id: str) -> None:
             source.error = None
             source.finished_at = datetime.now(timezone.utc)
             source.log_text = ((source.log_text or "") +
-                f"\n[节点迁移] 已迁移至“{target.name}”并通过访问验证；原节点应用已停止，历史记录保留。\n")[-200_000:]
+                f"\n[节点迁移] 已迁移至“{target.name}”并通过访问验证；原节点“{source_node.name}”的应用已停止。\n")[-200_000:]
             candidate.status = DeployStatus.success
             candidate.access_url = access
             candidate.finished_at = datetime.now(timezone.utc)
             db.commit()
             log_stage(candidate.id, "完成", "verify")
-            log(candidate.id, f"[节点迁移] 验证通过，入口已切换到“{target.name}”；原节点应用已停止。\n")
+            log(candidate.id, f"[节点迁移] 验证通过，入口已切换到“{target.name}”；原节点“{source_node.name}”的应用已停止。\n")
             try:
                 report = cleanup_old_project_images(db, candidate, project, source_node)
                 log(candidate.id, "[节点迁移清理] 原节点未使用的项目镜像已整理：" + report + "。\n")
