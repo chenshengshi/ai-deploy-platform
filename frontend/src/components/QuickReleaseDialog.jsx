@@ -57,10 +57,11 @@ export default function QuickReleaseDialog({ project, notify, onClose, onQueued,
       if (isUpload) {
         const batchSize = 100;
         const total = Math.ceil(files.length / batchSize);
+        const uploadId = crypto.randomUUID();
         for (let index = 0; index < total; index += 1) {
           const data = new FormData();
           for (const item of files.slice(index * batchSize, (index + 1) * batchSize)) data.append("files", item.file, item.path);
-          await api(`/projects/${project.id}/upload?append=${index > 0}&finalize=${index === total - 1}`, { method: "POST", body: data, retry: true });
+          await api(`/projects/${project.id}/upload?append=${index > 0}&finalize=${index === total - 1}&upload_id=${encodeURIComponent(uploadId)}`, { method: "POST", body: data, retry: true });
         }
       }
       await api(`/projects/${project.id}/quick-release`, { method: "POST", body: JSON.stringify({}) });

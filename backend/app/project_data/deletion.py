@@ -16,6 +16,9 @@ from ..audit import audit
 from ..auth import current_user, require
 from ..config import settings
 from ..database import get_db
+from ..project_storage import remove_project_storage
+from ..project_storage import project_root
+from ..release_storage import legacy_release_files_path, legacy_release_log_path, release_files_path, release_log_path, remove_project_release_storage
 from ..deployer import compose_project_name, platform_gateway_node, project_directory, stop_deployment
 from ..deployment.registry import _delete_project_registry_repositories, _project_registry_repositories, _registry_request
 from ..models import DeployStatus, Deployment, DeploymentSettings, Node, Project, ProjectReplica, Role, SourceType, User
@@ -35,7 +38,7 @@ def project_delete_preview(item_id: str, db: Session = Depends(get_db), _: User 
     # deletion preview is complete.
     for node in db.scalars(select(Node).where(Node.enabled == True)).all():
         nodes.setdefault(node.id, node)
-    resources = {"deployments": [], "containers": [], "images": [], "registry_images": [], "directories": [], "volumes": [], "gateway_files": [], "source_origin": [], "source": []}
+    resources = {"deployments": [], "containers": [], "images": [], "registry_images": [], "directories": [], "volumes": [], "gateway_files": [], "source_origin": [], "source": [], "release_files": [], "release_logs": []}
     runtime_policy = db.get(DeploymentSettings, "default")
     runtime_namespace = (runtime_policy.registry_namespace if runtime_policy else "yunzhou") or "yunzhou"
     runtime_project = compose_project_name(item.slug, namespace=runtime_namespace)
@@ -76,6 +79,14 @@ def project_delete_preview(item_id: str, db: Session = Depends(get_db), _: User 
             f"/data/yunzhou-control/data/gateway/certs/{dep.id}.crt",
             f"/data/yunzhou-control/data/gateway/certs/{dep.id}.key",
         ])
+        snapshot = release_files_path(dep.id)
+        legacy_snapshot = legacy_release_files_path(dep.id)
+        log_file = release_log_path(dep.id)
+        legacy_log = legacy_release_log_path(dep.id)
+        if snapshot.exists() or legacy_snapshot.exists():
+            resources["release_files"].append({"name": str(snapshot if snapshot.exists() else legacy_snapshot), "release": dep.release or dep.id[:8]})
+        if log_file.exists() or legacy_log.exists():
+            resources["release_logs"].append({"name": str(log_file if log_file.exists() else legacy_log), "release": dep.release or dep.id[:8]})
     for node_id, node in nodes.items():
         if not node:
             continue
@@ -145,9 +156,19 @@ def project_delete_preview(item_id: str, db: Session = Depends(get_db), _: User 
                 resources["gateway_files"] = list(dict.fromkeys(filter(None, map(str.strip, existing.splitlines()))))
         except Exception as exc:
             warnings.append(f"平台网关文件查询失败：{exc}")
-    source_root = Path(settings.upload_root) / item.id
-    if source_root.exists():
-        resources["source"].append(str(source_root))
+    for source_root in (project_root(item.id), Path(settings.upload_root) / item.id):
+        if source_root.exists():
+            resources["source"].append(str(source_root))
+    # One image can legitimately exist on several nodes. Present it once with
+    # its node copies, so the operator sees distribution rather than a fake
+    # duplicate version count.
+    grouped_images: dict[str, list[str]] = {}
+    for image in resources["images"]:
+        grouped_images.setdefault(image["name"], []).append(image["node"])
+    resources["images"] = [
+        {"name": name, "node": "、".join(dict.fromkeys(nodes))}
+        for name, nodes in grouped_images.items()
+    ]
     return {
         "project": {"id": item.id, "name": item.name, "slug": item.slug},
         "resources": resources,
@@ -363,11 +384,9 @@ def delete_project(item_id: str, remove_data: bool = False, delete_volumes: str 
         # Uploaded source belongs to that retained definition and must not be
         # removed in reset mode.
         if not keep_project:
-            uploaded_source = Path(settings.upload_root) / item.id
-            had_uploaded_source = uploaded_source.exists()
-            shutil.rmtree(uploaded_source, ignore_errors=True)
-            if had_uploaded_source:
-                cleanup_results.append("平台上传的项目源码已删除")
+            remove_project_storage(item.id)
+            remove_project_release_storage([deployment.id for deployment in deployments])
+            cleanup_results.append("项目源码版本、发布文件快照和发布日志已删除")
     except Exception as exc:
         db.rollback()
         raise HTTPException(502, f"项目尚未删除，资源清理失败：{exc}")

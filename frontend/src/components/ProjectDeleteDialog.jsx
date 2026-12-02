@@ -56,6 +56,8 @@ export default function ProjectDeleteDialog({ project, copyText, onClose, onDone
     gateway_files: "Nginx/证书文件",
     source_origin: "源码来源",
     source: "平台上传源码",
+    release_files: "发布文件快照",
+    release_logs: "发布日志",
   };
   if (result) {
     return (
@@ -78,7 +80,7 @@ export default function ProjectDeleteDialog({ project, copyText, onClose, onDone
         </div>
         <h3>已删除资源清单</h3>
         <div className="delete-inventory">
-          {["deployments", "containers", "images", "registry_images", "directories", "gateway_files", "source"].map((key) => (
+          {["deployments", "containers", "images", "registry_images", "directories", "gateway_files", "source", "release_files", "release_logs"].map((key) => (
             <div key={key}>
               <div><b>{labels[key]}</b><em>{preview?.resources?.[key]?.length || 0} 项</em></div>
               {(preview?.resources?.[key] || []).length ? (

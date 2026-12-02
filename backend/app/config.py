@@ -11,6 +11,9 @@ class Settings(BaseSettings):
     encryption_key: str = ""
     database_url: str = "postgresql+psycopg://aideploy:aideploy@db:5432/aideploy"
     upload_root: str = "/data/uploads"
+    # User/project data belongs outside the platform program directory.  The
+    # old upload_root stays mounted solely for safe read/delete compatibility.
+    platform_data_root: str = "/data/yunzhou-data"
     backup_root: str = "/data/backups"
     build_data_root: str = "/data/yunzhou"
     # 0 means unlimited. Reusable caches are only evicted when the builder
@@ -41,6 +44,8 @@ class Settings(BaseSettings):
 
     def ensure_dirs(self) -> None:
         Path(self.upload_root).mkdir(parents=True, exist_ok=True)
+        for relative in ("projects", "releases", "logs/releases"):
+            (Path(self.platform_data_root) / relative).mkdir(parents=True, exist_ok=True)
         Path(self.backup_root).mkdir(parents=True, exist_ok=True)
         root = Path(self.build_data_root)
         for relative in (

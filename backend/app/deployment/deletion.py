@@ -15,6 +15,7 @@ from ..auth import current_user, require
 from ..database import get_db
 from ..deployer import compose_project_name, delete_deployment_resources, deployment_compose_project_name, platform_gateway_node, project_directory
 from ..models import DeployStatus, Deployment, Node, Project, ProjectReplica, Role, User
+from ..release_storage import remove_release_storage
 from ..ssh import SSHNode
 
 router = APIRouter()
@@ -262,6 +263,7 @@ def delete_deployment(item_id: str, remove_data: bool = False, db: Session = Dep
         "persistent_data": "deleted" if remove_data else "preserved",
         "cleanup": cleanup,
     }, ensure_ascii=False))
+    remove_release_storage(item.id)
     db.delete(item)
     db.commit()
     return {"ok": True, "cleanup": cleanup}

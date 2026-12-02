@@ -1735,6 +1735,7 @@ function Projects({ me }) {
     [selectedDeployment, setSelectedDeployment] = useState(null),
     [quickRelease, setQuickRelease] = useState(null),
     [droppedFiles, setDroppedFiles] = useState([]),
+    [hasPublishNode, setHasPublishNode] = useState(null),
     [pageDropActive, setPageDropActive] = useState(false),
     [detailRevision, setDetailRevision] = useState(0),
     [domainFor, setDomainFor] = useState(null),
@@ -1745,10 +1746,11 @@ function Projects({ me }) {
   const load = () => {
     if (listRefreshPendingRef.current) return Promise.resolve();
     listRefreshPendingRef.current = true;
-    return Promise.all([api("/projects"), api("/deployments")])
-      .then(([projects, records]) => {
+    return Promise.all([api("/projects"), api("/deployments"), api("/nodes")])
+      .then(([projects, records, nodes]) => {
         setItems(projects);
         setDeployments(records);
+        setHasPublishNode(nodes.some((node) => node.enabled));
       })
       .finally(() => { listRefreshPendingRef.current = false; });
   };
@@ -1757,7 +1759,7 @@ function Projects({ me }) {
   }, []);
   useEffect(() => {
     const containsFiles = (event) => [...(event.dataTransfer?.types || [])].includes("Files");
-    const canReceive = () => !show && !quickRelease && !selected && !selectedDeployment;
+    const canReceive = () => hasPublishNode && !show && !quickRelease && !selected && !selectedDeployment;
     const onDragEnter = (event) => {
       if (!canReceive() || !containsFiles(event)) return;
       event.preventDefault();
@@ -1794,7 +1796,7 @@ function Projects({ me }) {
       window.removeEventListener("dragleave", onDragLeave);
       window.removeEventListener("drop", onDrop);
     };
-  }, [show, quickRelease, selected, selectedDeployment]);
+  }, [hasPublishNode, show, quickRelease, selected, selectedDeployment]);
   const hasActiveCardWork = items.some((item) =>
     ["queued", "pulling", "analyzing", "preflight", "running"].includes(projectSourceState(item).phase),
   ) || deployments.some((item) => ["queued", "running"].includes(item.status));
@@ -1845,7 +1847,7 @@ function Projects({ me }) {
               <KeyRound />
               Git 凭据
             </button>
-            <button className="primary" onClick={() => { setDroppedFiles([]); setShow(true); }}>
+            <button className="primary" disabled={hasPublishNode === false} title={hasPublishNode === false ? "请先添加并启用发布服务器" : undefined} onClick={() => { setDroppedFiles([]); setShow(true); }}>
               <Plus />
               添加项目
             </button>
@@ -1966,7 +1968,7 @@ function Projects({ me }) {
           text="还没有项目"
           action={
             me.role !== "viewer" && (
-              <button className="primary" onClick={() => { setDroppedFiles([]); setShow(true); }}>
+              <button className="primary" disabled={hasPublishNode === false} title={hasPublishNode === false ? "请先添加并启用发布服务器" : undefined} onClick={() => { setDroppedFiles([]); setShow(true); }}>
                 <Plus />
                 添加第一个项目
               </button>
@@ -2244,7 +2246,8 @@ function ProjectModal({ onClose, onDone, onBackground, onWorkflowStart, onProgre
       let readyProject = p;
       if (form.source_type === "upload") {
         const batchSize = 100,
-          total = Math.ceil(files.length / batchSize);
+          total = Math.ceil(files.length / batchSize),
+          uploadId = crypto.randomUUID();
         for (let i = 0; i < total; i++) {
           notify?.(`正在上传源码：第 ${i + 1}/${total} 批`, "success", 5000);
           const batch = files.slice(i * batchSize, (i + 1) * batchSize),
@@ -2253,7 +2256,7 @@ function ProjectModal({ onClose, onDone, onBackground, onWorkflowStart, onProgre
           const append = i > 0,
             finalize = i === total - 1;
           readyProject = await api(
-            `/projects/${p.id}/upload?append=${append}&finalize=${finalize}`,
+            `/projects/${p.id}/upload?append=${append}&finalize=${finalize}&upload_id=${encodeURIComponent(uploadId)}`,
             { method: "POST", body: fd, retry: true },
           );
         }
@@ -2333,18 +2336,21 @@ function ProjectModal({ onClose, onDone, onBackground, onWorkflowStart, onProgre
           </button>
         </div>
         {form.source_type === "upload" ? (
-          <SourcePicker
-            files={files}
-            className="quick-upload"
-            idleLabel="拖入源码文件或整个文件夹"
-            selectedLabel={`已选择 ${form.name || "未命名项目"}`}
-            description={files.length ? `共 ${files.length.toLocaleString()} 个文件，目录结构将完整保留` : "支持 ZIP、多个文件或整个文件夹"}
-            onChange={(nextFiles) => {
-              setFiles(nextFiles);
-              const root = nextFiles[0]?.path?.split("/")[0]?.replace(/\.[^.]+$/, "") || "新项目";
-              setForm((current) => ({ ...current, name: current.name || root, slug: current.slug || slugify(root) }));
-            }}
-          />
+          <>
+            <SourcePicker
+              files={files}
+              className="quick-upload"
+              idleLabel="拖入源码文件或整个文件夹"
+              selectedLabel={`已选择 ${form.name || "未命名项目"}`}
+              description={files.length ? `共 ${files.length.toLocaleString()} 个文件，目录结构将完整保留` : "支持 ZIP、多个文件或整个文件夹"}
+              onChange={(nextFiles) => {
+                setFiles(nextFiles);
+                const root = nextFiles[0]?.path?.split("/")[0]?.replace(/\.[^.]+$/, "") || "新项目";
+                setForm((current) => ({ ...current, name: current.name || root, slug: current.slug || slugify(root) }));
+              }}
+            />
+            <small className="source-confirm-hint">确认后才上传并创建项目，关闭窗口不会保存文件。</small>
+          </>
         ) : (
           <div className="form-grid one compact">
             <Field label="Git 仓库地址">

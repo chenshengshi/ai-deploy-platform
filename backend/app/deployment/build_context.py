@@ -11,6 +11,7 @@ from pathlib import Path
 import yaml
 
 from ..config import settings
+from ..release_storage import release_files_path
 
 
 def ensure_context_ignore(context: Path) -> None:
@@ -224,7 +225,7 @@ def validate_runtime_only_dockerfiles(work: str, build_file: str, compose_overri
 def snapshot_deployment_files(deployment_id: str, work: str, build_file: str) -> None:
     """Persist the small, read-only release file set used for one deployment."""
     root = Path(work)
-    destination = Path(settings.upload_root) / "deployment-files" / deployment_id
+    destination = release_files_path(deployment_id)
     shutil.rmtree(destination, ignore_errors=True)
     destination.mkdir(parents=True, exist_ok=True)
     candidates = []

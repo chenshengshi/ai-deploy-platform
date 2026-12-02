@@ -23,6 +23,7 @@ from .deployer import (
 )
 from .experience import prepare_new_experience, sanitize_learning_text
 from .models import DeployStatus, Deployment, DeploymentExperience, DeploymentSettings, Node, Project
+from .project_storage import cleanup_abandoned_source_uploads
 from .ssh import SSHNode
 
 
@@ -548,6 +549,7 @@ def main():
     next_storage_maintenance = 0.0
     next_deferred_cleanup = 0.0
     next_ai_repair_scan = 0.0
+    next_source_upload_cleanup = 0.0
     while True:
         for future in list(active):
             if future.done():
@@ -669,6 +671,12 @@ def main():
             except Exception as exc:
                 print(f"builder storage maintenance skipped: {exc}", flush=True)
             next_storage_maintenance = time.monotonic() + 3600
+        if time.monotonic() >= next_source_upload_cleanup:
+            try:
+                cleanup_abandoned_source_uploads()
+            except Exception as exc:
+                print(f"source upload cleanup skipped: {exc}", flush=True)
+            next_source_upload_cleanup = time.monotonic() + 600
         time.sleep(settings.worker_poll_seconds if not selected else 0.2)
 
 

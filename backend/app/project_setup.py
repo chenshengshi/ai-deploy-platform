@@ -8,7 +8,7 @@ import zipfile
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from sqlalchemy import desc, select
 from sqlalchemy.orm import Session
 
@@ -18,11 +18,19 @@ from .auth import current_user, require
 from .config import decrypt, encrypt, settings
 from .database import get_db
 from .git_credentials import credential_for_user
-from .models import Project, ProjectAccess, Role, SourceType, User
+from .models import Node, Project, ProjectAccess, Role, SourceType, User
+from .project_storage import commit_source_version, discard_source_upload, start_source_upload
 from .schemas import ProjectCreate, ProjectOut
 
 
 router = APIRouter()
+
+
+def require_upload_node(db: Session) -> None:
+    """Do not accept source that cannot be analysed and published anywhere."""
+    available = db.scalar(select(Node.id).where(Node.enabled == True).limit(1))
+    if not available:
+        raise HTTPException(409, "请先添加并启用发布服务器，再创建项目或上传源码")
 
 
 def normalized_uploaded_source_root(path: Path) -> Path:
@@ -61,6 +69,7 @@ def list_projects(db: Session = Depends(get_db), user: User = Depends(current_us
 
 @router.post("/api/projects", response_model=ProjectOut)
 def create_project(body: ProjectCreate, db: Session = Depends(get_db), user: User = Depends(require(Role.admin, Role.deployer))):
+    require_upload_node(db)
     if db.scalar(select(Project).where(Project.slug == body.slug)):
         raise HTTPException(409, "项目标识已存在")
     credential_for_user(db, user, body.git_credential_id)
@@ -89,60 +98,56 @@ def create_project(body: ProjectCreate, db: Session = Depends(get_db), user: Use
 
 
 @router.post("/api/projects/{item_id}/upload", response_model=ProjectOut)
-async def upload_source(item_id: str, files: list[UploadFile] = File(...), append: bool = False, finalize: bool = True, db: Session = Depends(get_db), user: User = Depends(require(Role.admin, Role.deployer))):
+async def upload_source(item_id: str, files: list[UploadFile] = File(...), append: bool = False, finalize: bool = True, upload_id: str = Query("default"), db: Session = Depends(get_db), user: User = Depends(require(Role.admin, Role.deployer))):
     project = db.get(Project, item_id)
     if not project:
         raise HTTPException(404, "项目不存在")
-    project_root = Path(settings.upload_root) / project.id
-    target = project_root / "staging"
-    if not append:
-        shutil.rmtree(target, ignore_errors=True)
-    target.mkdir(parents=True, exist_ok=True)
+    require_upload_node(db)
+    try:
+        target = start_source_upload(project.id, upload_id, append)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
     max_source_bytes = 2 * 1024 * 1024 * 1024
     total_bytes = sum(path.stat().st_size for path in target.rglob("*") if path.is_file()) if append else 0
     existing_files = sum(1 for path in target.rglob("*") if path.is_file()) if append else 0
     if existing_files + len(files) > 30_000:
         raise HTTPException(413, "源码文件数量超过 30000 个，请排除 node_modules、构建产物后重新上传")
-    for upload in files:
-        relative = PurePosixPath((upload.filename or "file").replace("\\", "/"))
-        if relative.is_absolute() or ".." in relative.parts:
-            raise HTTPException(400, "文件路径不安全")
-        output = target.joinpath(*relative.parts)
-        output.parent.mkdir(parents=True, exist_ok=True)
-        with output.open("wb") as handle:
-            while chunk := await upload.read(1024 * 1024):
-                total_bytes += len(chunk)
-                if total_bytes > max_source_bytes:
-                    handle.close()
-                    output.unlink(missing_ok=True)
-                    raise HTTPException(413, "源码上传内容超过 2 GB，请排除依赖目录和构建产物后重新上传")
-                handle.write(chunk)
-    if not finalize:
-        return project
-    if len(files) == 1 and files[0].filename and files[0].filename.lower().endswith(".zip"):
-        archive = next(target.glob("*.zip"))
-        extract_dir = target / "source"
-        extract_dir.mkdir()
-        with zipfile.ZipFile(archive) as zf:
-            members = zf.infolist()
-            if len(members) > 30_000 or sum(member.file_size for member in members) > max_source_bytes:
-                raise HTTPException(413, "ZIP 解压后的源码超过 2 GB 或 30000 个文件")
-            try:
+    try:
+        for upload in files:
+            relative = PurePosixPath((upload.filename or "file").replace("\\", "/"))
+            if relative.is_absolute() or ".." in relative.parts:
+                raise HTTPException(400, "文件路径不安全")
+            output = target.joinpath(*relative.parts)
+            output.parent.mkdir(parents=True, exist_ok=True)
+            with output.open("wb") as handle:
+                while chunk := await upload.read(1024 * 1024):
+                    total_bytes += len(chunk)
+                    if total_bytes > max_source_bytes:
+                        output.unlink(missing_ok=True)
+                        raise HTTPException(413, "源码上传内容超过 2 GB，请排除依赖目录和构建产物后重新上传")
+                    handle.write(chunk)
+        if not finalize:
+            return project
+        if len(files) == 1 and files[0].filename and files[0].filename.lower().endswith(".zip"):
+            archive = next(target.glob("*.zip"))
+            extract_dir = target / "source"
+            extract_dir.mkdir()
+            with zipfile.ZipFile(archive) as zf:
+                members = zf.infolist()
+                if len(members) > 30_000 or sum(member.file_size for member in members) > max_source_bytes:
+                    raise HTTPException(413, "ZIP 解压后的源码超过 2 GB 或 30000 个文件")
                 safe_extract_zip(zf, extract_dir)
-            except ValueError as exc:
-                raise HTTPException(400, str(exc)) from exc
-        archive.unlink()
-        target = extract_dir
-    target = normalized_uploaded_source_root(target)
-    relative_source = target.relative_to(project_root / "staging")
-    current = project_root / "current"
-    versions = project_root / "versions"
-    versions.mkdir(parents=True, exist_ok=True)
-    if current.exists():
-        current.rename(versions / datetime.now().strftime("%Y%m%d%H%M%S"))
-    staging = project_root / "staging"
-    staging.rename(current)
-    project.source_path = str(current / relative_source)
+            archive.unlink()
+            target = extract_dir
+        target = normalized_uploaded_source_root(target)
+        relative_source = target.relative_to(start_source_upload(project.id, upload_id, True))
+        version = commit_source_version(project.id, upload_id)
+        project.source_path = str(version / relative_source)
+    except (HTTPException, ValueError, zipfile.BadZipFile) as exc:
+        discard_source_upload(project.id, upload_id)
+        if isinstance(exc, HTTPException):
+            raise
+        raise HTTPException(400, "源码压缩包无法读取") from exc
     project.integration_analysis_json = json.dumps({
         "status": "queued", "phase": "queued", "progress": 5,
         "summary": "源码已上传，等待后台 AI 分析。",

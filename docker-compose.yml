@@ -40,6 +40,7 @@ services:
     volumes:
       - ./data/uploads:/data/uploads
       - ./data/backups:/data/backups
+      - /data/yunzhou-data:/data/yunzhou-data
       - /data/yunzhou:/data/yunzhou
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/api/health"]
@@ -67,6 +68,7 @@ services:
       - "host.docker.internal:host-gateway"
     volumes:
       - ./data/uploads:/data/uploads
+      - /data/yunzhou-data:/data/yunzhou-data
       - /data/yunzhou:/data/yunzhou
 
   web:
