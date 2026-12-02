@@ -603,6 +603,14 @@ def execute(deployment_id: str) -> None:
                         compose_split["app_file"] if compose_split else build_file
                     )
                     compose_source = compose_path.read_text(encoding="utf-8", errors="ignore")
+                    # A legacy Compose may still refer to platform connection
+                    # aliases.  Keep an alias only when this exact final
+                    # Compose references it; never leak every historical
+                    # MySQL/Redis value into unrelated projects.
+                    referenced_platform_aliases = set(re.findall(
+                        r"\$\{(YUNZHOU_(?:MYSQL|REDIS|POSTGRES)_(?:HOST|PORT|DATABASE|USERNAME|PASSWORD))",
+                        compose_source,
+                    ))
                     required_crm_keys = {
                         key for key in ("CRM_DB_PASSWORD", "CRM_DB_ROOT_PASSWORD", "CRM_JWT_SECRET")
                         if re.search(r"\$\{" + key + r"(?:[}:?])", compose_source)
@@ -637,6 +645,12 @@ def execute(deployment_id: str) -> None:
                         if stored_keys:
                             log(dep.id, "[配置] 已保存平台托管连接信息，可在项目配置中查看\n")
                     env_text = effective_project_environment(project)
+                    runtime_values = environment_values(env_text)
+                    managed_values = environment_values(project.managed_env_text or "")
+                    for key in referenced_platform_aliases:
+                        if key not in runtime_values and managed_values.get(key):
+                            runtime_values[key] = managed_values[key]
+                    env_text = "\n".join(f"{key}={value}" for key, value in runtime_values.items())
                     compose_env = (
                         f"COMPOSE_PROJECT_NAME={compose_project}\n"
                         f"YUNZHOU_HOST_PORT={host_port}\n"
