@@ -38,9 +38,13 @@ export default function QuickReleaseDialog({ project, notify, onClose, onQueued,
         if (!release) return setProgress({ value: 70, label: "分析完成，正在创建发布任务" });
         if (release.status === "failed") return setProgress({ value: 75, label: "新版本发布失败", failed: true });
         if (release.status === "success") return setProgress({ value: 100, label: "新版本已验证并切换完成", done: true });
-        const deploymentProgress = Math.max(0, Math.min(100, Number(release.progress || 0)));
-        const overallProgress = Math.max(70, Math.round(70 + deploymentProgress * 0.28));
-        setProgress({ value: overallProgress, label: release.status === "queued" ? "正在等待发布" : "正在构建和验证" });
+        // The card and this dialog must represent the same pipeline task.
+        // Do not remap progress here: 58% on the card must also be 58% here.
+        const deploymentProgress = Math.max(5, Math.min(100, Number(release.progress || 5)));
+        setProgress({
+          value: deploymentProgress,
+          label: release.current_step || (release.status === "queued" ? "正在等待发布" : "正在构建和验证"),
+        });
       } catch {
         // Retain the last known state for a short-lived refresh failure.
       }
