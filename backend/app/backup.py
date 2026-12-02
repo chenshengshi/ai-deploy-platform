@@ -77,7 +77,7 @@ def backup_tar_filter(info: tarfile.TarInfo):
 
 
 def backup_source_inventory() -> dict:
-    root = Path(settings.upload_root)
+    root = Path(settings.platform_data_root) / "projects"
     extensions: dict[str, int] = {}
     excluded_found: set[str] = set()
     files = 0

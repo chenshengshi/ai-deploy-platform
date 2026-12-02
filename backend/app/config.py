@@ -10,9 +10,7 @@ class Settings(BaseSettings):
     app_secret: str = "change-me"
     encryption_key: str = ""
     database_url: str = "postgresql+psycopg://aideploy:aideploy@db:5432/aideploy"
-    upload_root: str = "/data/uploads"
-    # User/project data belongs outside the platform program directory.  The
-    # old upload_root stays mounted solely for safe read/delete compatibility.
+    # User/project data belongs outside the platform program directory.
     platform_data_root: str = "/data/yunzhou-data"
     backup_root: str = "/data/backups"
     build_data_root: str = "/data/yunzhou"
@@ -43,7 +41,6 @@ class Settings(BaseSettings):
         return base64.urlsafe_b64encode(hashlib.sha256(self.app_secret.encode()).digest())
 
     def ensure_dirs(self) -> None:
-        Path(self.upload_root).mkdir(parents=True, exist_ok=True)
         for relative in ("projects", "releases", "logs/releases"):
             (Path(self.platform_data_root) / relative).mkdir(parents=True, exist_ok=True)
         Path(self.backup_root).mkdir(parents=True, exist_ok=True)

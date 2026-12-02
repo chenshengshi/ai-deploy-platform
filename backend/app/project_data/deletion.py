@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import shlex
 import shutil
-from pathlib import Path
 from urllib.parse import quote, urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -14,11 +13,10 @@ from sqlalchemy.orm import Session
 
 from ..audit import audit
 from ..auth import current_user, require
-from ..config import settings
 from ..database import get_db
 from ..project_storage import remove_project_storage
 from ..project_storage import project_root
-from ..release_storage import legacy_release_files_path, legacy_release_log_path, release_files_path, release_log_path, remove_project_release_storage
+from ..release_storage import release_files_path, release_log_path, remove_project_release_storage
 from ..deployer import compose_project_name, platform_gateway_node, project_directory, stop_deployment
 from ..deployment.registry import _delete_project_registry_repositories, _project_registry_repositories, _registry_request
 from ..models import DeployStatus, Deployment, DeploymentSettings, Node, Project, ProjectReplica, Role, SourceType, User
@@ -80,13 +78,11 @@ def project_delete_preview(item_id: str, db: Session = Depends(get_db), _: User 
             f"/data/yunzhou-control/data/gateway/certs/{dep.id}.key",
         ])
         snapshot = release_files_path(dep.id)
-        legacy_snapshot = legacy_release_files_path(dep.id)
         log_file = release_log_path(dep.id)
-        legacy_log = legacy_release_log_path(dep.id)
-        if snapshot.exists() or legacy_snapshot.exists():
-            resources["release_files"].append({"name": str(snapshot if snapshot.exists() else legacy_snapshot), "release": dep.release or dep.id[:8]})
-        if log_file.exists() or legacy_log.exists():
-            resources["release_logs"].append({"name": str(log_file if log_file.exists() else legacy_log), "release": dep.release or dep.id[:8]})
+        if snapshot.exists():
+            resources["release_files"].append({"name": str(snapshot), "release": dep.release or dep.id[:8]})
+        if log_file.exists():
+            resources["release_logs"].append({"name": str(log_file), "release": dep.release or dep.id[:8]})
     for node_id, node in nodes.items():
         if not node:
             continue
@@ -156,9 +152,9 @@ def project_delete_preview(item_id: str, db: Session = Depends(get_db), _: User 
                 resources["gateway_files"] = list(dict.fromkeys(filter(None, map(str.strip, existing.splitlines()))))
         except Exception as exc:
             warnings.append(f"平台网关文件查询失败：{exc}")
-    for source_root in (project_root(item.id), Path(settings.upload_root) / item.id):
-        if source_root.exists():
-            resources["source"].append(str(source_root))
+    source_root = project_root(item.id)
+    if source_root.exists():
+        resources["source"].append(str(source_root))
     # One image can legitimately exist on several nodes. Present it once with
     # its node copies, so the operator sees distribution rather than a fake
     # duplicate version count.

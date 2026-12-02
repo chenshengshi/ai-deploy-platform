@@ -12,7 +12,7 @@ from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
 from ..models import Deployment, Node, Project
-from ..release_storage import readable_release_files_path
+from ..release_storage import release_files_path
 from ..ssh import SSHNode
 from .naming import project_directory
 
@@ -35,7 +35,7 @@ def _redact(relative: str, text: str) -> str:
 
 
 def _snapshot_files(item_id: str) -> tuple[dict, list[dict]]:
-    snapshot_root = readable_release_files_path(item_id)
+    snapshot_root = release_files_path(item_id)
     manifest_file = snapshot_root / "manifest.json"
     if not manifest_file.is_file():
         return {}, []

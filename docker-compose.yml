@@ -38,7 +38,6 @@ services:
     extra_hosts:
       - "host.docker.internal:host-gateway"
     volumes:
-      - ./data/uploads:/data/uploads
       - ./data/backups:/data/backups
       - /data/yunzhou-data:/data/yunzhou-data
       - /data/yunzhou:/data/yunzhou
@@ -67,7 +66,6 @@ services:
     extra_hosts:
       - "host.docker.internal:host-gateway"
     volumes:
-      - ./data/uploads:/data/uploads
       - /data/yunzhou-data:/data/yunzhou-data
       - /data/yunzhou:/data/yunzhou
 
