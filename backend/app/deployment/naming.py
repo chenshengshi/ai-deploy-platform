@@ -8,9 +8,14 @@ from ..models import Deployment, Project
 
 
 def project_directory(project: Project) -> str:
-    """Human-readable, safe remote directory; Docker names still use the slug."""
-    value = re.sub(r"[^\w.-]+", "-", (project.name or "").strip(), flags=re.UNICODE).strip("-.")
-    return (value or project.slug)[:80]
+    """Return the immutable target-server directory for a project.
+
+    A display-name rename must never create a second runtime tree.  Existing
+    projects receive their current human-readable directory at startup;
+    projects created after this change fall back to their immutable slug.
+    """
+    saved = re.sub(r"[^\w.-]+", "-", str(getattr(project, "runtime_directory", "") or "").strip(), flags=re.UNICODE).strip("-.")
+    return (saved or project.slug)[:80]
 
 
 def compose_project_name(project_slug: str, release: str | None = None, namespace: str = "yunzhou") -> str:

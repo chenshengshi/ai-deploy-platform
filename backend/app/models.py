@@ -191,6 +191,10 @@ class Project(Base):
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
     name: Mapped[str] = mapped_column(String(120))
     slug: Mapped[str] = mapped_column(String(120), unique=True, index=True)
+    # Immutable after the first release.  Display names may change, but the
+    # target-server directory must remain stable so a rename cannot strand a
+    # previous release on disk.
+    runtime_directory: Mapped[str] = mapped_column(String(120), default="")
     description: Mapped[str] = mapped_column(Text, default="")
     source_type: Mapped[SourceType] = mapped_column(Enum(SourceType), default=SourceType.upload)
     source_path: Mapped[str | None] = mapped_column(Text, nullable=True)

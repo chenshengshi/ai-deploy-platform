@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -58,6 +59,7 @@ def startup():
     # marker already exists on long-running installations.
     with engine.begin() as connection:
         connection.execute(text("ALTER TABLE projects ADD COLUMN IF NOT EXISTS release_strategy VARCHAR(32) NOT NULL DEFAULT 'auto'"))
+        connection.execute(text("ALTER TABLE projects ADD COLUMN IF NOT EXISTS runtime_directory VARCHAR(120) NOT NULL DEFAULT ''"))
         connection.execute(text("ALTER TABLE projects ADD COLUMN IF NOT EXISTS integration_policy_json TEXT NOT NULL DEFAULT '{}'"))
         connection.execute(text("COMMENT ON COLUMN projects.release_strategy IS '发布方式：auto 自动优先源码 Compose，source_compose 使用源码 Compose，platform_generated 使用平台生成方案'"))
         # Service-level scaling was introduced after the original project
@@ -170,6 +172,16 @@ def startup():
         ))
         connection.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS uq_ai_configs_single_default ON ai_configs (is_default) WHERE is_default = TRUE"))
     with SessionLocal() as db:
+        # Preserve the target directory of projects released before stable
+        # directory ownership was introduced.  New projects use their slug;
+        # this one-time backfill deliberately keeps existing running paths.
+        changed_runtime_directories = False
+        for project in db.scalars(select(Project).where(Project.runtime_directory == "")).all():
+            legacy = re.sub(r"[^\w.-]+", "-", (project.name or "").strip(), flags=re.UNICODE).strip("-.")
+            project.runtime_directory = (legacy or project.slug)[:80]
+            changed_runtime_directories = True
+        if changed_runtime_directories:
+            db.commit()
         # Ship only sanitized cross-project deployment knowledge.  Fresh
         # installations can reuse verified fixes and failure counterexamples
         # without importing users, projects, chats, credentials or secrets.
