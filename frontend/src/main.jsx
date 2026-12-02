@@ -3853,6 +3853,12 @@ function ProjectDetail({
         <Modal title="迁移项目到其他服务器" onClose={() => !projectMigrationBusy && setProjectMigrationOpen(false)}>
           <div className="form-stack">
             <p className="modal-hint">将停机迁移应用服务、项目数据资源与持久化数据卷；目标节点验证通过后才切换访问入口。</p>
+            <div className="inline-alert info">
+              <div>
+                <b>本次迁移范围</b>
+                <span>应用服务：{projectApplicationContainerCount || "待运行状态刷新"} 个；数据资源：{projectDataLabels.length ? projectDataLabels.join("、") : "未识别到平台托管数据服务"}。</span>
+              </div>
+            </div>
             <Field label="目标服务器">
               <select value={projectMigrationTarget} disabled={projectMigrationBusy || !projectMigrationNodes.length} onChange={(event) => {
                 const next = event.target.value;
