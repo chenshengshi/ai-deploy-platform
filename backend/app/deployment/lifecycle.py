@@ -17,6 +17,11 @@ def is_verified_release(item: Deployment) -> bool:
 
 
 def can_switch_to_release(item: Deployment) -> bool:
+    # Migration removes the old node's release files and data after the
+    # destination verifies.  A stopped migration source is audit-only, never
+    # a valid rollback target, even during the short cleanup window.
+    if "[节点迁移] 已迁移至" in release_verification_text(item):
+        return False
     return bool(
         item.status == DeployStatus.stopped
         and item.release

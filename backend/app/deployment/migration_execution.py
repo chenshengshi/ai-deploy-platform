@@ -28,6 +28,7 @@ from .gateway import configure_platform_gateway, restore_platform_gateway, snaps
 from .gateway_services import runtime_service_gateway_routes
 from .image_cleanup import cleanup_migrated_source_runtime, cleanup_old_project_images
 from .image_restore import restore_release_images
+from .migration_history import clear_pre_migration_history
 from .naming import project_directory
 from .node_migration_state import (
     _project_volumes,
@@ -186,6 +187,11 @@ def execute_node_migration(deployment_id: str) -> None:
                 log(candidate.id, "[节点迁移清理] 原节点发布目录与不再使用的当前镜像已清理：" + source_report + "。\n")
                 removed_volumes = remove_migrated_source_volumes(project, source_node, source_volumes)
                 log(candidate.id, "[节点迁移清理] 原节点数据副本已删除：" + ("、".join(removed_volumes) if removed_volumes else "无项目数据卷") + "。\n")
+                removed_history = clear_pre_migration_history(db, project, candidate)
+                db.commit()
+                log(candidate.id, f"[节点迁移收口] 已清理迁移前 {removed_history} 条发布记录及其详细日志；当前仅保留新节点记录。\n")
+                image_report = cleanup_old_project_images(db, candidate, project, source_node)
+                log(candidate.id, "[节点迁移清理] 清除旧记录后再次核对旧节点镜像：" + image_report + "。\n")
             except Exception as cleanup_error:
                 log(candidate.id, f"[节点迁移清理] 镜像整理将在后台重试：{cleanup_error}\n")
         except DeploymentCancelled:
