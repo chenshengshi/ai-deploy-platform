@@ -1,4 +1,4 @@
-import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   Activity, ArrowUp, Bot, Boxes, CheckCircle2, ChevronRight, CircleAlert, CircleUserRound, CloudCog,
@@ -21,7 +21,7 @@ function HighlightedLogs({ text, query }) {
   const lower = query.toLowerCase();
   const lines = String(text || "").split("\n").filter((line) => line.toLowerCase().includes(lower));
   if (!lines.length) return "没有找到匹配日志";
-  return lines.map((line, lineIndex) => <React.Fragment key={`${lineIndex}-${line.slice(0, 30)}`}>{line.split(matcher).map((part, partIndex) => part.toLowerCase() === lower ? <mark key={partIndex}>{part}</mark> : part)}{lineIndex < lines.length - 1 ? "\n" : ""}</React.Fragment>);
+  return lines.map((line, lineIndex) => <Fragment key={`${lineIndex}-${line.slice(0, 30)}`}>{line.split(matcher).map((part, partIndex) => part.toLowerCase() === lower ? <mark key={partIndex}>{part}</mark> : part)}{lineIndex < lines.length - 1 ? "\n" : ""}</Fragment>);
 }
 
 export default function ProjectRuntime({ projectId, canEdit, runtime, refreshing, onRefresh, onGateway, gatewayLoading, onOpen, notify, scope = "application" }) {

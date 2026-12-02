@@ -1,4 +1,7 @@
-import React, {
+import {
+  Component,
+  Fragment,
+  memo,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -285,10 +288,10 @@ function NetworkRouteDialog({ route, onClose }) {
         </div>
         <div className="route-flow">
           {route.route_steps.map((step, index) => (
-            <React.Fragment key={step + index}>
+            <Fragment key={step + index}>
               <span>{step}</span>
               {index < route.route_steps.length - 1 && <ChevronRight />}
-            </React.Fragment>
+            </Fragment>
           ))}
         </div>
         <div className="detail-list">
@@ -423,7 +426,7 @@ function shortRelease(value) {
   return text ? "v" + (text.length > 16 ? text.slice(0, 16) + "…" : text) : "";
 }
 
-class PageErrorBoundary extends React.Component {
+class PageErrorBoundary extends Component {
   constructor(props) {
     super(props);
     this.state = { error: null };
@@ -954,7 +957,7 @@ function ChatMessageContent({ text }) {
   );
 }
 
-const MemoChatMessageContent = React.memo(ChatMessageContent);
+const MemoChatMessageContent = memo(ChatMessageContent);
 
 function UserChatMessage({ message }) {
   const timestamp = message.createdAt
@@ -6238,7 +6241,7 @@ function UsersPage() {
             </thead>
             <tbody>
               {items.map((x) => (
-                <React.Fragment key={x.id}>
+                <Fragment key={x.id}>
                 <tr>
                   <td>
                     <b>{x.display_name || x.username}</b>
@@ -6280,7 +6283,7 @@ function UsersPage() {
                     </button>
                   </td>
                 </tr>
-                </React.Fragment>
+                </Fragment>
               ))}
             </tbody>
           </table>
@@ -7673,10 +7676,10 @@ function AuditSettings() {
             <div>共 <b>{pagination.total}</b> 条</div>
             <div className="audit-page-buttons">
               <button disabled={pagination.page <= 1} onClick={() => setPage((value) => Math.max(1, value - 1))}>上一页</button>
-              {visiblePages.map((number, index) => <React.Fragment key={number}>
+              {visiblePages.map((number, index) => <Fragment key={number}>
                 {index > 0 && number - visiblePages[index - 1] > 1 && <span>…</span>}
                 <button className={number === pagination.page ? "active" : ""} onClick={() => setPage(number)}>{number}</button>
-              </React.Fragment>)}
+              </Fragment>)}
               <button disabled={pagination.page >= pagination.pages} onClick={() => setPage((value) => Math.min(pagination.pages, value + 1))}>下一页</button>
             </div>
             <label>每页
