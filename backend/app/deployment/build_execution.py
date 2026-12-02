@@ -2415,6 +2415,18 @@ def central_build_and_distribute(
                 "snapshotter",
                 "does not exist: not found",
             ))
+            # Some older Docker daemons discard a classic-builder multi-stage
+            # intermediate while the final stage is still being assembled.
+            # The Dockerfile is valid (the named stage was built), but classic
+            # ``COPY --from=<stage>`` then reports a missing sha256 image.
+            # Retry that exact build with BuildKit, which keeps the stage in
+            # one solver session.  This is a narrow fallback; normal builds
+            # keep using the platform's classic cache path.
+            lost_multistage_image = (
+                "invalid from flag value" in output.lower()
+                and "no such image" in output.lower()
+                and "copy --from=" in output.lower()
+            )
             if code and infrastructure_build_error:
                 log(
                     deployment.id,
@@ -2423,6 +2435,21 @@ def central_build_and_distribute(
                 code, output = tracked_run(
                     build_ssh, deployment.id, locked_command, stream=stream, timeout=1500,
                     pid_prefix=f"yunzhou-build-{service_index}-retry",
+                )
+            if code and lost_multistage_image:
+                buildkit_command = locked_command.replace(
+                    "DOCKER_BUILDKIT=0 COMPOSE_DOCKER_CLI_BUILD=0",
+                    "DOCKER_BUILDKIT=1 COMPOSE_DOCKER_CLI_BUILD=1",
+                    1,
+                )
+                log(
+                    deployment.id,
+                    f"[平台自愈] {service_name} 的多阶段中间镜像被经典构建器提前回收，"
+                    "已切换兼容构建器自动重试一次。\n",
+                )
+                code, output = tracked_run(
+                    build_ssh, deployment.id, buildkit_command, stream=stream, timeout=1500,
+                    pid_prefix=f"yunzhou-build-{service_index}-multistage-retry",
                 )
             if code:
                 if code == 1 and not output.strip():

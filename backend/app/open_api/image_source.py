@@ -14,6 +14,7 @@ from fastapi import HTTPException
 from ..config import settings
 from ..models import Project
 from ..project_storage import project_root
+from ..project_data.image_release import mark_image_release_ready
 
 
 _IMAGE_REFERENCE = re.compile(
@@ -70,6 +71,10 @@ def save_image_source(
     staging.rename(current)
     project.source_path = str(current)
     project.container_port = container_port
+    # An image submission has no application source to inspect.  Mark it as
+    # ready here instead of putting it on the normal AI/source-analysis queue.
+    # The generated Compose file remains the sole executable release input.
+    mark_image_release_ready(project)
     old_versions = sorted((entry for entry in versions.iterdir() if entry.is_dir()), key=lambda entry: entry.name, reverse=True)
     for obsolete in old_versions[3:]:
         shutil.rmtree(obsolete, ignore_errors=True)

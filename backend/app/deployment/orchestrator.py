@@ -180,7 +180,17 @@ def execute(deployment_id: str) -> None:
             integration_changes: list[str] = []
             repair_analysis = False
             repair_plan_changed = False
-            if project.build_type == "auto":
+            image_manifest = Path(work) / ".yunzhou-image.json"
+            is_image_release = image_manifest.is_file()
+            if is_image_release:
+                # OpenAPI image submissions carry a platform-generated Compose
+                # manifest, not user source.  Running source/AI analysis here
+                # is misleading and can overwrite the fixed image release.
+                build_type, build_file, detected_port = materialize_ai_deployment_plan(
+                    work, {}, "source_compose"
+                )
+                log(dep.id, "[镜像发布] 已使用平台生成的 Compose 校验镜像与端口，跳过源码分析和构建。\n")
+            elif project.build_type == "auto":
                 source_analysis = project.source_analysis or {}
                 saved_plan = source_analysis.get("deployment_plan")
                 analyzed_revision = str(source_analysis.get("revision") or "").strip()
@@ -279,7 +289,7 @@ def execute(deployment_id: str) -> None:
                 dep.login_info_json = json.dumps(login_info, ensure_ascii=False)
                 db.commit()
                 log(dep.id, "[登录信息] " + json.dumps(login_info, ensure_ascii=False) + "\n")
-            else:
+            elif not is_image_release:
                 log(dep.id, "[AI规划] 当前未配置可用 AI，使用平台本地识别器生成兼容方案。\n")
                 release_strategy = getattr(project, "release_strategy", "auto") or "auto"
                 source_compose = None if release_strategy == "platform_generated" else _complete_source_compose(Path(work))

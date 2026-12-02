@@ -14,7 +14,6 @@ from ..database import SessionLocal
 from ..deployment.release_routes import deploy_from_open_api
 from ..models import Node, OpenApiDeploymentJob, OpenApiProjectLink, Project, User
 from ..node_defaults import default_deployment_node
-from ..project_data.integration_analysis import analyze_project_integrations_service
 from ..schemas import DeployIn
 from ..ssh import SSHNode
 
@@ -35,10 +34,11 @@ def default_node(db, requested_node_id: str | None) -> Node:
 
 
 def run_archive_deployment(job_id: str, user_id: str) -> None:
-    """Analyse first, then enqueue the normal deployment pipeline.
+    """Import an optional image archive, then enqueue its generated Compose.
 
-    No source mutation is performed here: uploaded files are analysed and
-    deployed by the same safe route used by the browser UI.
+    Image submissions are already-built artifacts, not source code.  They
+    deliberately bypass AI/source analysis while retaining the normal release,
+    port-allocation, health-check and rollback pipeline.
     """
     with SessionLocal() as db:
         job = db.get(OpenApiDeploymentJob, job_id)
@@ -56,12 +56,8 @@ def run_archive_deployment(job_id: str, user_id: str) -> None:
                 job.status, job.stage = "uploading", "正在导入镜像"
                 db.commit()
                 _load_image_on_node(db.get(Node, job.node_id), archive_path, job.id)
-            job.status, job.stage = "analyzing", "正在分析源码"
+            job.status, job.stage = "validating", "镜像已校验，正在准备发布"
             db.commit()
-            analysis = analyze_project_integrations_service(project.id, db, user)
-            if str(analysis.get("status") or "") != "completed":
-                raise HTTPException(422, str(analysis.get("summary") or "源码分析未完成"))
-            project = db.get(Project, project.id)
             job.status, job.stage = "queued", "正在加入发布队列"
             db.commit()
             deployment = deploy_from_open_api(

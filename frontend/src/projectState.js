@@ -11,7 +11,10 @@ const sourcePhaseText = {
 export function projectSourceState(project) {
   const analysis = project?.source_analysis || {};
   const phase = analysis.phase || analysis.status || "ready";
-  return { ...analysis, phase, label: sourcePhaseText[phase] || "准备源码" };
+  const label = analysis.deployment_kind === "image" && phase === "completed"
+    ? "镜像已就绪"
+    : (sourcePhaseText[phase] || "准备源码");
+  return { ...analysis, phase, label };
 }
 
 export function projectAnalysisFacts(project) {
@@ -54,5 +57,6 @@ export function projectCardState(project, deployments, startingIds = new Set()) 
   const latest = records[0];
   if (latest?.status === "failed") return { kind: "error", label: "上次发布失败", action: "查看原因", deployment: latest };
   if (latest?.status === "stopped") return { kind: "ready", label: "部署已停止", action: "重新部署" };
-  return { kind: source.phase === "failed" ? "error" : "ready", label: source.phase === "failed" ? "分析异常" : "分析完成", action: source.phase === "failed" ? "查看原因" : "部署" };
+  const imageReady = source.deployment_kind === "image";
+  return { kind: source.phase === "failed" ? "error" : "ready", label: source.phase === "failed" ? "分析异常" : (imageReady ? "镜像已就绪" : "分析完成"), action: source.phase === "failed" ? "查看原因" : "部署" };
 }

@@ -13,6 +13,7 @@ from .integration_analysis import (
     analyze_project_integrations_service,
     remember_analysis_outcome,
 )
+from .image_release import mark_image_release_ready
 
 
 def run_project_integration_analysis(item_id: str, user_id: str) -> None:
@@ -21,6 +22,12 @@ def run_project_integration_analysis(item_id: str, user_id: str) -> None:
         item = db.get(Project, item_id)
         user = db.get(User, user_id)
         if not item or not user:
+            return
+        # A generated image Compose is already an executable release plan.
+        # This also repairs image submissions created by older platform
+        # versions which were accidentally left in the source-analysis queue.
+        if mark_image_release_ready(item):
+            db.commit()
             return
         queued_state = item.source_analysis or {}
         previous_error = str(queued_state.get("previous_error") or queued_state.get("error") or "")
