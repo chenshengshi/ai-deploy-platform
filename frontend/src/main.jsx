@@ -1813,7 +1813,7 @@ function Projects({ me }) {
     };
   }, [hasPublishNode, show, quickRelease, selected, selectedDeployment]);
   const hasActiveCardWork = items.some((item) =>
-    ["queued", "pulling", "analyzing", "preflight", "running"].includes(projectSourceState(item).phase),
+    ["queued", "pulling", "analyzing", "running"].includes(projectSourceState(item).phase),
   ) || deployments.some((item) => ["queued", "running"].includes(item.status));
   useEffect(() => {
     // Keep the project cards synchronized even while a detail modal is open.

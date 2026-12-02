@@ -2,7 +2,6 @@ const sourcePhaseText = {
   queued: "等待处理",
   pulling: "正在拉取源码",
   analyzing: "正在分析源码",
-  preflight: "正在预演校验",
   completed: "分析完成",
   failed: "处理失败",
   ready: "源码已保存",
@@ -23,15 +22,12 @@ export function projectAnalysisFacts(project) {
   const environment = analysis.build_environment?.find((item) => item?.runtime_version || item?.language);
   const language = String(environment?.language || "").split("/")[0].trim();
   const runtime = String(environment?.runtime_version || "").split("（")[0].trim();
-  const count = analysis.preflight?.service_count;
   return {
     summary: analysis.summary || "AI 已完成源码分析",
     facts: [
-      count ? `方案含 ${count} 个服务` : null,
       language || null,
       runtime || null,
       analysis.deployment_kind === "compose" ? "Compose" : analysis.deployment_kind,
-      analysis.preflight?.status === "passed" ? "静态预演通过" : analysis.preflight?.status === "needs_configuration" ? "静态预演待配置" : analysis.preflight ? "静态预演失败" : "尚未预演",
     ].filter(Boolean),
     services: (analysis.services || []).join(" · "),
   };
@@ -44,7 +40,7 @@ export function projectCardState(project, deployments, startingIds = new Set()) 
   if (starting) return { kind: "working", label: "启动中", action: "启动中", deployment: starting };
   const pending = records.find((item) => ["queued", "running"].includes(item.status));
   const active = records.find((item) => item.status === "success");
-  const sourceWorking = ["queued", "pulling", "analyzing", "preflight", "running"].includes(source.phase);
+  const sourceWorking = ["queued", "pulling", "analyzing", "running"].includes(source.phase);
   const sourceProgress = Math.max(0, Math.min(100, Number(source.progress || 0)));
   if (sourceWorking && active) return { kind: "online", label: "运行中", secondaryLabel: source.phase === "analyzing" ? source.label : `${source.label} ${sourceProgress}%`, secondaryKind: "working", action: "访问", deployment: active };
   if (source.phase === "failed" && active) return { kind: "online", label: "运行中", secondaryLabel: "新版分析失败", secondaryKind: "error", secondaryAction: "查看原因", action: "访问", deployment: active };

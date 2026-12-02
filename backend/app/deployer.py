@@ -7,7 +7,6 @@ platform is migrated module by module.
 
 from .deployment.access_verification import verify_access
 from .deployment.ai_plan import _complete_source_compose
-from .deployment.analysis_preflight import preflight_ai_deployment_plan
 from .deployment.architecture import analyze_repository_topology
 from .deployment.build_preparation import prepare_build
 from .deployment.compose_plan import (

@@ -102,13 +102,13 @@ class OpenApiContractTests(unittest.TestCase):
                 item = tarfile.TarInfo("manifest.json")
                 item.size = len(payload)
                 bundle.addfile(item, io.BytesIO(payload))
-            previous = deployment_routes.settings.upload_root
-            deployment_routes.settings.upload_root = str(root / "uploads")
+            previous = deployment_routes.settings.platform_data_root
+            deployment_routes.settings.platform_data_root = str(root / "platform")
             try:
                 upload = UploadFile(filename="crm-api.tar", file=io.BytesIO(archive_path.read_bytes()))
                 saved, image = asyncio.run(deployment_routes._save_image_archive("project-1", upload))
             finally:
-                deployment_routes.settings.upload_root = previous
+                deployment_routes.settings.platform_data_root = previous
             self.assertTrue(Path(saved).is_file())
             self.assertEqual(image, "yunzhou.hub:5000/yunzhou/crm-api:202611301405")
 

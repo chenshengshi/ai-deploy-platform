@@ -11,7 +11,6 @@ from ..models import Project, SourceType, User
 from .integration_analysis import (
     _source_workspace_metadata,
     analyze_project_integrations_service,
-    remember_analysis_outcome,
 )
 from .image_release import mark_image_release_ready
 
@@ -48,12 +47,6 @@ def run_project_integration_analysis(item_id: str, user_id: str) -> None:
             analyze_project_integrations_service(item_id, db, user)
             item = db.get(Project, item_id)
             result = item.source_analysis if item else {}
-            preflight = (result or {}).get("preflight") or {}
-            if preflight.get("status") == "execution_failed":
-                execution = preflight.get("execution") or {}
-                remember_analysis_outcome(db, str(execution.get("error") or "真实预演失败"), False)
-            elif previous_error:
-                remember_analysis_outcome(db, previous_error, True)
         except Exception as exc:
             db.rollback()
             item = db.get(Project, item_id)
@@ -70,5 +63,4 @@ def run_project_integration_analysis(item_id: str, user_id: str) -> None:
                 "finished_at": datetime.now(timezone.utc).isoformat(),
             }, ensure_ascii=False)
             audit(db, user, "analyze_integrations_failed", "project", item.id, detail_text[:1000])
-            remember_analysis_outcome(db, detail_text, False)
             db.commit()

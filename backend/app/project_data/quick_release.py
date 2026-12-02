@@ -32,8 +32,7 @@ def enqueue_project_release(item_id: str, user_id: str, node_id: str) -> None:
         if not project or not user:
             return
         result = project.source_analysis or {}
-        preflight = result.get("preflight") or {}
-        if result.get("phase") != "completed" or preflight.get("status") == "execution_failed":
+        if result.get("phase") != "completed":
             return
         try:
             # Import lazily to keep project-data and deployment modules
@@ -137,7 +136,7 @@ def queue_project_quick_release(
     if project.source_type == SourceType.upload and not project.source_path:
         raise HTTPException(409, "请先上传新版本源码，再开始发布")
     state = project.source_analysis or {}
-    if state.get("phase") in {"queued", "pulling", "analyzing", "preflight", "running"}:
+    if state.get("phase") in {"queued", "pulling", "analyzing", "running"}:
         state["quick_release"] = {
             "status": "analyzing",
             "node_id": node.id,

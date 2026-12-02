@@ -30,7 +30,7 @@ def analyze_project_integrations_background(item_id: str, tasks: BackgroundTasks
         "status": "queued", "phase": "queued", "progress": 5,
         "summary": "项目已保存，等待后台拉取源码。" if item.source_type == SourceType.git else "源码已上传，等待后台分析。",
         "queued_at": datetime.now(timezone.utc).isoformat(),
-        "previous_error": previous.get("error") or ((previous.get("preflight") or {}).get("execution") or {}).get("error"),
+        "previous_error": previous.get("error"),
     }
     item.integration_analysis_json = json.dumps(state, ensure_ascii=False)
     db.commit()

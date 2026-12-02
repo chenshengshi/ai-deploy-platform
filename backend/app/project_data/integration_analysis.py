@@ -3,65 +3,21 @@
 from __future__ import annotations
 
 import json
-import hashlib
 import re
 import shutil
 from datetime import datetime, timezone
 from pathlib import Path
 
 from fastapi import HTTPException
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..ai import analyze_project_deployment
 from ..audit import audit
 from ..config import decrypt, encrypt, settings
 from ..deployment.ai_plan import _complete_source_compose
-from ..deployment.analysis_preflight import preflight_ai_deployment_plan
 from ..deployment.settings import get_deployment_settings
 from ..deployment.source_staging import stage_source
-from ..experience import prepare_new_experience
-from ..models import DeploymentExperience, Project, SourceType, User
-
-
-def remember_analysis_outcome(db: Session, error: str, repaired: bool) -> None:
-    """Persist sanitized analysis/preflight failures and verified recoveries."""
-    normalized = (error or "").lower()
-    normalized = re.sub(r"\x1b\[[0-9;?]*[a-zA-Z]", " ", normalized)
-    normalized = re.sub(r"https?://\S+", "<url>", normalized)
-    normalized = re.sub(r"\b(?:\d{1,3}\.){3}\d{1,3}\b", "<ip>", normalized)
-    normalized = re.sub(r"\b[0-9a-f]{12,}\b", "<id>", normalized)
-    normalized = re.sub(r"\b\d+\b", "<n>", normalized)
-    normalized = re.sub(r"(?i)(password|token|secret|api[_-]?key)\s*[=:]\s*\S+", r"\1=<redacted>", normalized)
-    normalized = re.sub(r"\s+", " ", normalized).strip()[-4000:]
-    if not normalized:
-        return
-    if "没有生成 dockerfile" in normalized:
-        category, fingerprint = "analysis_incomplete_dockerfile", "AI selected Dockerfile but omitted its content"
-    elif "could not resolve" in normalized or "module not found" in normalized:
-        category, fingerprint = "source_missing_file", normalized[-700:]
-    elif "lockfile" in normalized:
-        category, fingerprint = "analysis_lockfile", normalized[-700:]
-    elif "timeout" in normalized or "timed out" in normalized:
-        category, fingerprint = "analysis_timeout", normalized[-700:]
-    else:
-        category, fingerprint = "analysis_preflight", normalized[-700:]
-    signature = hashlib.sha256((category + "|" + fingerprint).encode()).hexdigest()
-    row = db.scalar(select(DeploymentExperience).where(DeploymentExperience.signature == signature))
-    if not row:
-        row = DeploymentExperience(signature=signature, category=category, error_sample=normalized[-1200:])
-        db.add(row)
-    else:
-        row.occurrences = (row.occurrences or 0) + 1
-    if repaired:
-        row.successful_repairs = (row.successful_repairs or 0) + 1
-        row.verified = True
-        row.last_verified_at = datetime.now(timezone.utc)
-        row.repair_summary = json.dumps({"outcome": "verified_success", "stage": "source_analysis_preflight", "experience": "同类分析错误已通过受控回退或修复完成真实预演，后续优先复用并重新验证"}, ensure_ascii=False)
-    else:
-        row.failed_repairs = (row.failed_repairs or 0) + 1
-    prepare_new_experience(row)
-    db.flush()
+from ..models import Project, SourceType, User
 from ..source_inspection import detect_frontend_api_routes
 
 def _source_workspace_metadata(item: Project) -> tuple[str | None, str | None]:
@@ -457,19 +413,11 @@ def analyze_project_integrations_service(item_id: str, db: Session, user: User):
                     ]
             summary = str(plan.get("mode_decision") or plan.get("summary") or "AI 已完成源码分析")
             model = plan.get("model") or plan.get("requested_model") or "平台 AI"
-            item.integration_analysis_json = json.dumps({
-                "status": "running", "phase": "preflight", "progress": 85,
-                "summary": "AI 已生成部署方案，正在隔离副本中检查架构、构建文件和配置。",
-                "started_at": started_at, "revision": revision,
-            }, ensure_ascii=False)
-            db.commit()
-            previous_error = str(
-                previous_state.get("previous_error")
-                or previous_state.get("error")
-                or (((previous_state.get("preflight") or {}).get("execution") or {}).get("error"))
-                or ""
-            )
-            preflight = preflight_ai_deployment_plan(source, plan, item, db, previous_error)
+            # The actual release pipeline is the single build and validation
+            # authority.  A second disposable "preflight" copied the source
+            # only to repeat static checks, added latency and left confusing
+            # scratch directories without increasing release safety.
+            preflight = None
         else:
             services, required, inferred = local_services, local_required, local_inferred
             summary = "AI 本次暂不可用，平台已保留本地源码识别结果；稍后可一键重新分析。"
