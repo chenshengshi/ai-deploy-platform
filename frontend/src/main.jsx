@@ -54,6 +54,7 @@ import Login, { BrandLogo } from "./components/Login";
 import ConfirmDialog from "./components/ConfirmDialog";
 import ProjectDataResources from "./components/data/ProjectDataResources";
 import { copyText } from "./components/utils/clipboard";
+import { clientUploadId } from "./components/utils/ids";
 import Modal from "./components/Modal";
 import { Badge, Empty, Field, PortInput, Toast, statusText } from "./components/Primitives";
 import ProjectDeleteDialog from "./components/ProjectDeleteDialog";
@@ -2247,7 +2248,7 @@ function ProjectModal({ onClose, onDone, onBackground, onWorkflowStart, onProgre
       if (form.source_type === "upload") {
         const batchSize = 100,
           total = Math.ceil(files.length / batchSize),
-          uploadId = crypto.randomUUID();
+          uploadId = clientUploadId();
         for (let i = 0; i < total; i++) {
           notify?.(`正在上传源码：第 ${i + 1}/${total} 批`, "success", 5000);
           const batch = files.slice(i * batchSize, (i + 1) * batchSize),

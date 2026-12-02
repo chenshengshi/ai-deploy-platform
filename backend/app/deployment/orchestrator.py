@@ -605,6 +605,14 @@ def execute(deployment_id: str) -> None:
                         compose_split["app_file"] if compose_split else build_file
                     )
                     compose_source = compose_path.read_text(encoding="utf-8", errors="ignore")
+                    # Data services use the same generated .env.  Include
+                    # their references when deciding which managed secrets
+                    # are emitted, otherwise a migrated database can start
+                    # with an empty root-password variable.
+                    if compose_split:
+                        compose_source += "\n" + (Path(runtime_bundle) / compose_split["data_file"]).read_text(
+                            encoding="utf-8", errors="ignore"
+                        )
                     # A legacy Compose may still refer to platform connection
                     # aliases.  Keep an alias only when this exact final
                     # Compose references it; never leak every historical
@@ -683,7 +691,12 @@ def execute(deployment_id: str) -> None:
                             raise RuntimeError("[平台配置错误] 外接数据库配置未完整写入发布环境，平台已在启动前停止")
                         log(dep.id, "[外接数据库] 保存配置已完整注入本次发布环境。\n")
                     if compose_split:
-                        migrated_volumes = migrate_project_state(db, dep, project, node)
+                        migration_volume_names = sorted(set(
+                            [*compose_split["volume_names"], *exclusive_app_volume_names]
+                        ))
+                        migrated_volumes = migrate_project_state(
+                            db, dep, project, node, migration_volume_names
+                        )
                         migration_state_transferred = dep.trigger == "node_migration"
                         if migrated_volumes:
                             log(dep.id, "[节点迁移] 数据卷已恢复到目标节点：" + "、".join(migrated_volumes) + "。\n")

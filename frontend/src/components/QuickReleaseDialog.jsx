@@ -1,6 +1,7 @@
 import { LoaderCircle, RefreshCw } from "lucide-react";
 import React, { useEffect, useState } from "react";
 import { api } from "../api";
+import { clientUploadId } from "./utils/ids";
 import { projectSourceState } from "../projectState";
 import Modal from "./Modal";
 import SourcePicker from "./SourcePicker";
@@ -61,7 +62,7 @@ export default function QuickReleaseDialog({ project, notify, onClose, onQueued,
       if (isUpload) {
         const batchSize = 100;
         const total = Math.ceil(files.length / batchSize);
-        const uploadId = crypto.randomUUID();
+        const uploadId = clientUploadId();
         for (let index = 0; index < total; index += 1) {
           const data = new FormData();
           for (const item of files.slice(index * batchSize, (index + 1) * batchSize)) data.append("files", item.file, item.path);
