@@ -13,6 +13,7 @@ from sqlalchemy import select
 from ..database import SessionLocal
 from ..deployment.release_routes import deploy_from_open_api
 from ..models import Node, OpenApiDeploymentJob, OpenApiProjectLink, Project, User
+from ..node_defaults import default_deployment_node
 from ..project_data.integration_analysis import analyze_project_integrations_service
 from ..schemas import DeployIn
 from ..ssh import SSHNode
@@ -30,11 +31,7 @@ def default_node(db, requested_node_id: str | None) -> Node:
         if node and node.enabled:
             return node
         raise HTTPException(404, "目标发布服务器不可用")
-    node = db.scalar(select(Node).where(Node.enabled.is_(True), Node.name == "云舟"))
-    node = node or db.scalar(select(Node).where(Node.enabled.is_(True)).order_by(Node.created_at))
-    if not node:
-        raise HTTPException(409, "云舟当前没有可用发布服务器")
-    return node
+    return default_deployment_node(db)
 
 
 def run_archive_deployment(job_id: str, user_id: str) -> None:

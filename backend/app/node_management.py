@@ -15,7 +15,7 @@ from .auth import current_user, require
 from .config import decrypt, encrypt
 from .database import get_db
 from .deployer import platform_gateway_node
-from .models import Node, Role, User
+from .models import DeploymentSettings, Node, Role, User
 from .proxy import get_proxy_config, proxy_with_auth, redact_proxy
 from .deployment.settings import get_deployment_settings
 from .schemas import NodeIn, NodeOut, NodeTest, NodeUpdate
@@ -92,7 +92,30 @@ def apply_node_docker_proxy(node: Node, db: Session, enabled: bool, restart: boo
 
 @router.get("/api/nodes", response_model=list[NodeOut])
 def list_nodes(db: Session = Depends(get_db), _: User = Depends(current_user)):
-    return db.scalars(select(Node).order_by(Node.created_at)).all()
+    default_id = (db.get(DeploymentSettings, "default") or DeploymentSettings()).default_node_id
+    nodes = db.scalars(select(Node).order_by(Node.created_at)).all()
+    for node in nodes:
+        node.is_default = node.id == default_id
+    return nodes
+
+
+@router.post("/api/nodes/{item_id}/default", response_model=NodeOut)
+def set_default_node(item_id: str, db: Session = Depends(get_db), user: User = Depends(require(Role.admin))):
+    item = db.get(Node, item_id)
+    if not item:
+        raise HTTPException(404, "节点不存在")
+    if not item.enabled:
+        raise HTTPException(409, "停用的服务器不能设为默认发布服务器")
+    settings = db.get(DeploymentSettings, "default")
+    if not settings:
+        settings = DeploymentSettings(id="default")
+        db.add(settings)
+    settings.default_node_id = item.id
+    audit(db, user, "set_default_node", "node", item.id, item.name)
+    db.commit()
+    db.refresh(item)
+    item.is_default = True
+    return item
 
 
 @router.get("/api/nodes/resources")
@@ -293,6 +316,9 @@ def delete_node(item_id: str, db: Session = Depends(get_db), user: User = Depend
     item = db.get(Node, item_id)
     if not item:
         raise HTTPException(404, "节点不存在")
+    settings = db.get(DeploymentSettings, "default")
+    if settings and settings.default_node_id == item.id:
+        raise HTTPException(409, "请先将另一台服务器设为默认发布服务器，再删除当前节点")
     db.delete(item)
     audit(db, user, "delete_node", "node", item_id)
     db.commit()

@@ -12,9 +12,10 @@ from starlette.datastructures import UploadFile
 from starlette.requests import Request
 
 from app.main import app
-from app.models import OpenApiToken, Project
+from app.models import DeploymentSettings, Node, OpenApiToken, Project
 from app.open_api.auth import require_open_api_token, token_digest
 from app.open_api.deployment_service import project_slug
+from app.node_defaults import default_deployment_node
 from app.open_api.image_source import validate_image_reference
 from app.open_api import deployment_routes
 
@@ -44,6 +45,22 @@ class OpenApiContractTests(unittest.TestCase):
     def test_external_identity_becomes_a_stable_safe_slug(self):
         self.assertEqual(project_slug("数灵应用工坊 / 我的应用"), project_slug("数灵应用工坊 / 我的应用"))
         self.assertRegex(project_slug("数灵应用工坊 / 我的应用"), r"^studio-[a-f0-9]{16}$")
+
+    def test_open_api_default_node_uses_the_shared_selector(self):
+        configured = Node(id="node-default", name="默认", host="10.0.0.1", enabled=True)
+
+        class Session:
+            def get(self, model, item_id):
+                if model is DeploymentSettings and item_id == "default":
+                    return DeploymentSettings(id="default", default_node_id="node-default")
+                if model is Node and item_id == "node-default":
+                    return configured
+                return None
+
+            def scalar(self, *_args, **_kwargs):
+                raise AssertionError("已配置默认服务器时不应回退到其他服务器")
+
+        self.assertIs(default_deployment_node(Session()), configured)
 
     def test_external_project_link_is_deleted_with_its_project(self):
         relation = Project.open_api_link.property

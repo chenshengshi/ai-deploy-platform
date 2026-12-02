@@ -1181,6 +1181,7 @@ function Chat() {
     ]).then(([p, n, a]) => {
       setProjects(p);
       setNodes(n);
+      setNode(n.find((item) => item.is_default)?.id || n[0]?.id || "");
       const enabled = a.filter((x) => x.enabled);
       const preferred = enabled.find((x) => x.is_default) || enabled[0];
       setAiConfigs(enabled);
@@ -2087,7 +2088,9 @@ function ProjectModal({ onClose, onDone, onBackground, onWorkflowStart, onProgre
       ([c, n]) => {
         setCredentials(c);
         setNodes(n);
-        const preferred = n.find((item) => ["online", "healthy", "active"].includes(String(item.last_status || "").toLowerCase())) || n[0];
+        const preferred = n.find((item) => item.is_default)
+          || n.find((item) => ["online", "healthy", "active"].includes(String(item.last_status || "").toLowerCase()))
+          || n[0];
         if (preferred) setNode(preferred.id);
       },
     );
@@ -2841,7 +2844,7 @@ function ProjectDetail({
             ? preferredNode
             : x.some((item) => item.id === current)
               ? current
-              : x[0]?.id || "",
+              : x.find((item) => item.is_default)?.id || x[0]?.id || "",
         );
       })
       .catch((e) => {
@@ -2935,7 +2938,7 @@ function ProjectDetail({
         setNode(
           nodeItems.some((item) => item.id === lastNode)
             ? lastNode
-            : nodeItems[0]?.id || "",
+            : nodeItems.find((item) => item.is_default)?.id || nodeItems[0]?.id || "",
         );
         runtimeRequest.then((runtimeData) => {
           setRuntime(runtimeData);
@@ -3632,7 +3635,7 @@ function ProjectDetail({
                   <option value="">请选择服务器</option>
                   {nodes.map((x) => (
                     <option value={x.id} key={x.id}>
-                      {x.name} · {x.last_status}
+                      {x.name}{x.is_default ? " · 默认" : ""} · {x.last_status}
                     </option>
                   ))}
                 </select>
@@ -5760,6 +5763,15 @@ function Nodes() {
       notify(e.message, "error");
     }
   };
+  const makeDefault = async (x) => {
+    try {
+      await api(`/nodes/${x.id}/default`, { method: "POST" });
+      notify(`${x.name} 已设为开放接口默认发布服务器`);
+      load();
+    } catch (e) {
+      notify(e.message, "error");
+    }
+  };
   const remove = async (x) => {
     try {
       await api(`/nodes/${x.id}`, { method: "DELETE" });
@@ -5812,7 +5824,7 @@ function Nodes() {
                       }
                     />
                   </div>
-                  <h3>{x.name}</h3>
+                  <h3>{x.name} {x.is_default && <span className="node-default-badge"><Star />默认部署</span>}</h3>
                   <p>
                     {x.username}@
                     {x.host === "host.docker.internal"
@@ -5881,6 +5893,10 @@ function Nodes() {
                     <div className="node-error">{x.last_error}</div>
                   )}
                   <div className="node-actions">
+                    <button className="ghost" disabled={x.is_default} onClick={() => makeDefault(x)} title="开放接口未传 node_id 时将使用此服务器">
+                      <Star />
+                      {x.is_default ? "默认部署" : "设为默认"}
+                    </button>
                     <button className="ghost" onClick={() => setEditing(x)}>
                       <Settings />
                       编辑
@@ -6644,7 +6660,7 @@ function OpenApiTokenSettings({ notify }) {
         <section><h4>3. 查询任务状态</h4><code>GET /deployments/{'{task_id}'}</code></section>
         <section><h4>4. 查询项目当前访问地址</h4><code>GET /projects/{'{external_project_id}'}</code></section>
         <section><h4>5. 完整删除项目</h4><code>DELETE /projects/{'{external_project_id}'}</code></section>
-        <p className="quick-release-note">首次调用会创建云舟项目；后续使用同一个 external_project_id，即可更新同一个项目。项目归属固定到创建它的 Token，其他 Token 不能查询、更新或删除。删除接口会完整删除项目及平台资源；镜像包会由云舟内部导入目标服务器，调用方无需配置镜像仓库或 Docker 网络。</p>
+        <p className="quick-release-note">首次调用会创建云舟项目；后续使用同一个 external_project_id，即可更新同一个项目。未传 node_id 时使用系统默认部署服务器；项目归属固定到创建它的 Token，其他 Token 不能查询、更新或删除。删除接口会完整删除项目及平台资源；镜像包会由云舟内部导入目标服务器，调用方无需配置镜像仓库或 Docker 网络。</p>
       </div>
       <div className="modal-actions"><button className="primary" onClick={() => setShowGuide(false)}>知道了</button></div>
     </Modal>}

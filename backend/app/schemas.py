@@ -179,6 +179,7 @@ class NodeOut(ORM):
     enabled: bool
     last_status: str
     last_error: str | None
+    is_default: bool = False
     created_at: datetime
 
 

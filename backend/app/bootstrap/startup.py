@@ -107,6 +107,15 @@ def startup():
         connection.execute(text("ALTER TABLE projects ADD COLUMN IF NOT EXISTS data_exposure_json TEXT NOT NULL DEFAULT '{}'"))
         connection.execute(text("ALTER TABLE projects ADD COLUMN IF NOT EXISTS runtime_image_overrides_json TEXT NOT NULL DEFAULT '{}'"))
         connection.execute(text("ALTER TABLE projects ADD COLUMN IF NOT EXISTS git_repositories_json TEXT NOT NULL DEFAULT '[]'"))
+        connection.execute(text("ALTER TABLE deployment_settings ADD COLUMN IF NOT EXISTS default_node_id VARCHAR(36)"))
+        connection.execute(text("""
+            UPDATE deployment_settings
+            SET default_node_id = COALESCE(
+                (SELECT id FROM nodes WHERE enabled = TRUE AND name = '云舟' ORDER BY created_at LIMIT 1),
+                (SELECT id FROM nodes WHERE enabled = TRUE ORDER BY created_at LIMIT 1)
+            )
+            WHERE id = 'default' AND default_node_id IS NULL
+        """))
         connection.execute(text("ALTER TABLE open_api_project_links ADD COLUMN IF NOT EXISTS source_name VARCHAR(100) NOT NULL DEFAULT ''"))
         connection.execute(text("ALTER TABLE open_api_project_links ADD COLUMN IF NOT EXISTS token_id VARCHAR(36)"))
         connection.execute(text("CREATE INDEX IF NOT EXISTS ix_open_api_project_links_token_id ON open_api_project_links (token_id)"))

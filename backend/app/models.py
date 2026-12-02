@@ -447,6 +447,7 @@ class SystemProxy(Base):
 class DeploymentSettings(Base):
     __tablename__ = "deployment_settings"
     id: Mapped[str] = mapped_column(String(20), primary_key=True, default="default")
+    default_node_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     global_concurrency: Mapped[int] = mapped_column(Integer, default=3)
     per_node_concurrency: Mapped[int] = mapped_column(Integer, default=2)
     analysis_concurrency: Mapped[int] = mapped_column(Integer, default=2)
