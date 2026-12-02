@@ -11,7 +11,7 @@ class Settings(BaseSettings):
     encryption_key: str = ""
     database_url: str = "postgresql+psycopg://aideploy:aideploy@db:5432/aideploy"
     # User/project data belongs outside the platform program directory.
-    platform_data_root: str = "/data/yunzhou-data"
+    platform_data_root: str = "/data/yunzhou/platform"
     backup_root: str = "/data/backups"
     build_data_root: str = "/data/yunzhou"
     # 0 means unlimited. Reusable caches are only evicted when the builder
