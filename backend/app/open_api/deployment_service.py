@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import shlex
+from datetime import datetime, timezone
 from pathlib import Path
 
 from fastapi import HTTPException
@@ -12,10 +13,12 @@ from sqlalchemy import select
 
 from ..database import SessionLocal
 from ..deployment.release_routes import deploy_from_open_api
-from ..models import Node, OpenApiDeploymentJob, OpenApiProjectLink, Project, User
+from ..deployment.image_cleanup import verify_registry_tag
+from ..models import DeploymentSettings, Node, OpenApiDeploymentJob, OpenApiProjectLink, Project, User
 from ..node_defaults import default_deployment_node
 from ..schemas import DeployIn
 from ..ssh import SSHNode
+from .image_source import save_image_source
 
 
 def project_slug(external_project_id: str) -> str:
@@ -52,10 +55,17 @@ def run_archive_deployment(job_id: str, user_id: str) -> None:
         try:
             image_metadata = _image_metadata(project)
             archive_path = str(image_metadata.get("archive_path") or "")
+            job.status, job.stage = "uploading", "正在推送到平台镜像仓库"
+            db.commit()
+            registry_image = _publish_image_to_registry(
+                db, project, db.get(Node, job.node_id), str(image_metadata.get("image") or ""), archive_path, job.id,
+            )
+            # Only the platform-registry reference belongs in the executable
+            # Compose.  The caller's image name and the uploaded tar are input
+            # artifacts, not a dependency of future restarts or rollbacks.
+            save_image_source(project, registry_image, int(image_metadata.get("container_port") or project.container_port or 80), {})
             if archive_path:
-                job.status, job.stage = "uploading", "正在导入镜像"
-                db.commit()
-                _load_image_on_node(db.get(Node, job.node_id), archive_path, job.id)
+                Path(archive_path).unlink(missing_ok=True)
             job.status, job.stage = "validating", "镜像已校验，正在准备发布"
             db.commit()
             job.status, job.stage = "queued", "正在加入发布队列"
@@ -90,17 +100,45 @@ def _image_metadata(project: Project) -> dict:
         return {}
 
 
-def _load_image_on_node(node: Node | None, archive_path: str, job_id: str) -> None:
-    source = Path(archive_path)
-    if not node or not source.is_file():
+def _publish_image_to_registry(
+    db, project: Project, node: Node | None, source_image: str, archive_path: str, job_id: str,
+) -> str:
+    """Make every external image a platform-owned registry version.
+
+    An archive is loaded only long enough to push it.  A reference submission
+    is first pulled on the selected node.  Both paths end with one immutable
+    ``yunzhou.hub`` reference, so deployments and rollbacks never depend on a
+    caller's registry or an uploaded tar file.
+    """
+    source = Path(archive_path) if archive_path else None
+    if not node or (source and not source.is_file()):
         raise RuntimeError("镜像包不存在或目标服务器不可用")
+    if not source_image:
+        raise RuntimeError("镜像包未包含可用镜像名称")
+    policy = db.get(DeploymentSettings, "default")
+    endpoint = ((policy.registry_endpoint if policy else "yunzhou.hub:5000") or "yunzhou.hub:5000").strip().rstrip("/")
+    namespace = ((policy.registry_namespace if policy else "yunzhou") or "yunzhou").strip("/")
+    repository = f"{namespace}/{project.slug}"
+    tag = datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S") + "-" + job_id[:8]
+    registry_image = f"{endpoint}/{repository}:{tag}"
     remote = f"/tmp/yunzhou-image-{job_id}.tar"
     with SSHNode(node) as ssh:
         try:
-            ssh.upload_file(str(source), remote)
-            code, output = ssh.run(f"docker load -i {shlex.quote(remote)} && rm -f {shlex.quote(remote)}", timeout=3600)
+            if source:
+                ssh.upload_file(str(source), remote)
+                prepare = f"docker load -i {shlex.quote(remote)}"
+            else:
+                prepare = f"docker pull {shlex.quote(source_image)}"
+            command = (
+                f"{prepare} && docker tag {shlex.quote(source_image)} {shlex.quote(registry_image)} && "
+                f"docker push {shlex.quote(registry_image)}"
+            )
+            code, output = ssh.run(command, timeout=3600)
             if code:
-                raise RuntimeError("镜像导入失败：" + output[-1600:])
+                raise RuntimeError("镜像入库失败：" + output[-1600:])
+            if not verify_registry_tag(repository, tag):
+                raise RuntimeError("平台镜像仓库未确认收到镜像标签")
+            return registry_image
         finally:
             ssh.run(f"rm -f {shlex.quote(remote)}", timeout=30)
 
