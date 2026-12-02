@@ -1,5 +1,5 @@
 import { LoaderCircle, RefreshCw } from "lucide-react";
-import { useEffect, useState } from "react";
+import React, { useEffect, useState } from "react";
 import { api } from "../api";
 import { projectSourceState } from "../projectState";
 import Modal from "./Modal";

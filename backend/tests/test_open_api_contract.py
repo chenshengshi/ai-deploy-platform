@@ -39,6 +39,7 @@ class OpenApiContractTests(unittest.TestCase):
         self.assertIn(("/api/open/v1/image-archives", "POST"), routes)
         self.assertIn(("/api/open/v1/deployments/{task_id}", "GET"), routes)
         self.assertIn(("/api/open/v1/projects/{external_project_id}", "GET"), routes)
+        self.assertIn(("/api/open/v1/projects/{external_project_id}", "DELETE"), routes)
 
     def test_external_identity_becomes_a_stable_safe_slug(self):
         self.assertEqual(project_slug("数灵应用工坊 / 我的应用"), project_slug("数灵应用工坊 / 我的应用"))

@@ -1,5 +1,5 @@
 import { Bot, Copy, LoaderCircle, ShieldCheck, Trash2 } from "lucide-react";
-import { useEffect, useState } from "react";
+import React, { useEffect, useState } from "react";
 import { api } from "../api";
 import Modal from "./Modal";
 import { Field, statusText } from "./Primitives";

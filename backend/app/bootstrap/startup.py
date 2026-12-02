@@ -108,6 +108,19 @@ def startup():
         connection.execute(text("ALTER TABLE projects ADD COLUMN IF NOT EXISTS runtime_image_overrides_json TEXT NOT NULL DEFAULT '{}'"))
         connection.execute(text("ALTER TABLE projects ADD COLUMN IF NOT EXISTS git_repositories_json TEXT NOT NULL DEFAULT '[]'"))
         connection.execute(text("ALTER TABLE open_api_project_links ADD COLUMN IF NOT EXISTS source_name VARCHAR(100) NOT NULL DEFAULT ''"))
+        connection.execute(text("ALTER TABLE open_api_project_links ADD COLUMN IF NOT EXISTS token_id VARCHAR(36)"))
+        connection.execute(text("CREATE INDEX IF NOT EXISTS ix_open_api_project_links_token_id ON open_api_project_links (token_id)"))
+        connection.execute(text("""
+            UPDATE open_api_project_links link
+            SET token_id = (
+                SELECT job.token_id
+                FROM open_api_deployment_jobs job
+                WHERE job.project_id = link.project_id
+                ORDER BY job.created_at ASC
+                LIMIT 1
+            )
+            WHERE link.token_id IS NULL
+        """))
         connection.execute(text("ALTER TABLE deployments ADD COLUMN IF NOT EXISTS publisher_label VARCHAR(100) NOT NULL DEFAULT ''"))
         connection.execute(text("ALTER TABLE deployment_settings ADD COLUMN IF NOT EXISTS registry_retention_count INTEGER NOT NULL DEFAULT 5"))
         connection.execute(text("ALTER TABLE deployment_settings ADD COLUMN IF NOT EXISTS registry_auto_cleanup BOOLEAN NOT NULL DEFAULT TRUE"))

@@ -1,3 +1,4 @@
+import React from "react";
 import { Activity, Boxes, ChevronRight, Code2, Network, RefreshCw } from "lucide-react";
 import { createPortal } from "react-dom";
 import { useLayoutEffect, useRef, useState } from "react";

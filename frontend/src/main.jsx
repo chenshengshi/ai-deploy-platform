@@ -6643,7 +6643,8 @@ function OpenApiTokenSettings({ notify }) {
         <section><h4>2. 上传已构建镜像</h4><code>POST /image-archives（multipart：external_project_id、project_name、container_port、archive；archive 为 docker save 导出的 .tar）</code></section>
         <section><h4>3. 查询任务状态</h4><code>GET /deployments/{'{task_id}'}</code></section>
         <section><h4>4. 查询项目当前访问地址</h4><code>GET /projects/{'{external_project_id}'}</code></section>
-        <p className="quick-release-note">首次调用会创建或关联云舟项目；后续使用同一个 external_project_id，即可更新同一个项目。镜像包会由云舟内部导入目标服务器，调用方无需配置镜像仓库或 Docker 网络；任务完成后返回访问地址与发布版本。</p>
+        <section><h4>5. 完整删除项目</h4><code>DELETE /projects/{'{external_project_id}'}</code></section>
+        <p className="quick-release-note">首次调用会创建云舟项目；后续使用同一个 external_project_id，即可更新同一个项目。项目归属固定到创建它的 Token，其他 Token 不能查询、更新或删除。删除接口会完整删除项目及平台资源；镜像包会由云舟内部导入目标服务器，调用方无需配置镜像仓库或 Docker 网络。</p>
       </div>
       <div className="modal-actions"><button className="primary" onClick={() => setShowGuide(false)}>知道了</button></div>
     </Modal>}

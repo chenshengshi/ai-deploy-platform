@@ -1,5 +1,5 @@
 import { FileArchive, FolderGit2, Upload } from "lucide-react";
-import { useState } from "react";
+import React, { useState } from "react";
 
 export async function readDroppedSourceFiles(dataTransfer) {
   const entries = [...(dataTransfer?.items || [])].map((item) => item.webkitGetAsEntry?.()).filter(Boolean);

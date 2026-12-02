@@ -18,6 +18,7 @@ from ..database import get_db
 from ..config import settings
 from ..models import Deployment, OpenApiDeploymentJob, OpenApiProjectLink, Project, Role, SourceType, User
 from ..project_setup import upload_source
+from ..project_data.deletion import delete_project
 from ..schemas import OpenApiDeploymentOut, OpenApiImageDeploymentIn
 from .auth import require_open_api_token
 from .deployment_service import default_node, linked_project, project_slug, run_archive_deployment
@@ -82,6 +83,7 @@ def _source_link(db: Session, external_project_id: str, project: Project, token)
         link = OpenApiProjectLink(
             external_project_id=external_project_id,
             project_id=project.id,
+            token_id=token.id,
             source_name=token.name,
         )
         db.add(link)
@@ -90,6 +92,26 @@ def _source_link(db: Session, external_project_id: str, project: Project, token)
         # known caller rather than altering their business project names.
         link.source_name = token.name
     return link
+
+
+def _require_link_owner(db: Session, link: OpenApiProjectLink, token) -> None:
+    """Keep one external Token isolated to its own projects.
+
+    A legacy link without ``token_id`` may only be claimed by a Token which
+    already owns a historical deployment task for that exact project.
+    """
+    if link.token_id == token.id:
+        return
+    if link.token_id:
+        raise HTTPException(404, "项目不存在")
+    known_job = db.scalar(select(OpenApiDeploymentJob.id).where(
+        OpenApiDeploymentJob.project_id == link.project_id,
+        OpenApiDeploymentJob.token_id == token.id,
+    ))
+    if not known_job:
+        raise HTTPException(404, "项目不存在")
+    link.token_id = token.id
+    db.flush()
 
 
 def _access(deployment) -> dict[str, str | None]:
@@ -132,6 +154,8 @@ async def submit_archive_deployment(
         db.delete(link)
         db.commit()
         link = None
+    if link and project:
+        _require_link_owner(db, link, token)
     if not project:
         project = Project(
             name=project_name.strip(), slug=project_slug(external_project_id),
@@ -175,6 +199,8 @@ def submit_image_deployment(
         db.delete(link)
         db.commit()
         link = None
+    if link and project:
+        _require_link_owner(db, link, token)
     if not project:
         project = Project(
             name=body.project_name.strip(), slug=project_slug(external_project_id),
@@ -215,6 +241,8 @@ async def submit_image_archive(
         db.delete(link)
         db.commit()
         link = None
+    if link and project:
+        _require_link_owner(db, link, token)
     if not project:
         project = Project(name=project_name.strip(), slug=project_slug(external_project_id), source_type=SourceType.upload, owner_id=owner.id)
         db.add(project)
@@ -254,3 +282,16 @@ def read_open_project(external_project_id: str, db: Session = Depends(get_db), t
     if not job:
         raise HTTPException(404, "项目不属于当前 Token")
     return _job_view(db, job, link.external_project_id)
+
+
+@router.delete("/api/open/v1/projects/{external_project_id}")
+def delete_open_project(external_project_id: str, db: Session = Depends(get_db), token=Depends(require_open_api_token)):
+    """Fully remove a Token-owned external project and all platform resources."""
+    link, project = linked_project(db, external_project_id.strip())
+    if not link or not project:
+        raise HTTPException(404, "项目不存在")
+    _require_link_owner(db, link, token)
+    owner = _owner(db, token)
+    audit(db, owner, "open_api_delete", "open_api_project", external_project_id, "完整删除项目及平台资源")
+    result = delete_project(project.id, remove_data=True, delete_volumes=None, keep_project=False, db=db, user=owner)
+    return {"external_project_id": external_project_id, **result}

@@ -1,3 +1,4 @@
+import React from "react";
 import { Activity, LoaderCircle } from "lucide-react";
 import Modal from "./Modal";
 

@@ -89,6 +89,7 @@ class OpenApiProjectLink(Base):
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
     external_project_id: Mapped[str] = mapped_column(String(160), unique=True, index=True)
     project_id: Mapped[str] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), unique=True, index=True)
+    token_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
     source_name: Mapped[str] = mapped_column(String(100), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
