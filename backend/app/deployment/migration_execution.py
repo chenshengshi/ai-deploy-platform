@@ -33,6 +33,7 @@ from .node_migration_state import (
     _project_volumes,
     clear_stale_target_volumes,
     migrate_project_state,
+    remove_migrated_source_volumes,
     restore_migration_source,
 )
 from .release_runtime import start_deployment
@@ -122,6 +123,7 @@ def execute_node_migration(deployment_id: str) -> None:
     """Move one verified project release without invoking source deployment."""
     gateway_snapshot = None
     state_transferred = False
+    source_volumes: list[str] = []
     with SessionLocal() as db:
         candidate = db.get(Deployment, deployment_id)
         if not candidate:
@@ -179,9 +181,11 @@ def execute_node_migration(deployment_id: str) -> None:
             log(candidate.id, f"[节点迁移] 验证通过，入口已切换到“{target.name}”；原节点应用已停止。\n")
             try:
                 report = cleanup_old_project_images(db, candidate, project, source_node)
-                log(candidate.id, "[节点迁移清理] 原节点未使用的项目镜像已整理：" + report + "。数据卷保留为回退保护。\n")
+                log(candidate.id, "[节点迁移清理] 原节点未使用的项目镜像已整理：" + report + "。\n")
                 source_report = cleanup_migrated_source_runtime(source, project, source_node)
                 log(candidate.id, "[节点迁移清理] 原节点发布目录与不再使用的当前镜像已清理：" + source_report + "。\n")
+                removed_volumes = remove_migrated_source_volumes(project, source_node, source_volumes)
+                log(candidate.id, "[节点迁移清理] 原节点数据副本已删除：" + ("、".join(removed_volumes) if removed_volumes else "无项目数据卷") + "。\n")
             except Exception as cleanup_error:
                 log(candidate.id, f"[节点迁移清理] 镜像整理将在后台重试：{cleanup_error}\n")
         except DeploymentCancelled:

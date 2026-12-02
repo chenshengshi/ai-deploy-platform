@@ -135,6 +135,32 @@ def clear_stale_target_volumes(db, deployment: Deployment, project: Project, tar
     return removed
 
 
+def remove_migrated_source_volumes(project: Project, source: Node, volume_names: list[str]) -> list[str]:
+    """Permanently remove source copies after a verified successful move.
+
+    This is invoked only after the destination has started and public access
+    verification has passed.  Volume names are discovered through Docker, so
+    custom Docker data roots are respected and never guessed from a path.
+    """
+    names = sorted(set(name for name in volume_names if name.startswith(f"yunzhou-{project.slug}-")))
+    removed: list[str] = []
+    with SSHNode(source) as ssh:
+        for name in names:
+            exists, _ = ssh.run(f"docker volume inspect {shlex.quote(name)} >/dev/null 2>&1", timeout=20)
+            if exists != 0:
+                continue
+            command = (
+                f"ids=$(docker ps -aq --filter volume={shlex.quote(name)}); "
+                "[ -z \"$ids\" ] || docker rm -f $ids >/dev/null; "
+                f"docker volume rm {shlex.quote(name)}"
+            )
+            code, output = ssh.run(command, timeout=120)
+            if code:
+                raise RuntimeError(f"删除原节点数据卷 {name} 失败：" + output[-500:])
+            removed.append(name)
+    return removed
+
+
 def migrate_project_state(
     db, deployment: Deployment, project: Project, target: Node, target_volume_names: list[str]
 ) -> list[str]:
