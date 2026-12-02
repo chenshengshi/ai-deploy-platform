@@ -274,15 +274,30 @@ def _ai_json_content(response: httpx.Response) -> dict:
     return result
 
 
-def _stream_ai_text(client: httpx.Client, url: str, headers: dict, payload: dict) -> tuple[str, str]:
-    """Receive long plan generation incrementally so gateways see activity."""
+def _stream_ai_text(
+    client: httpx.Client,
+    url: str,
+    headers: dict,
+    payload: dict,
+    *,
+    max_duration_seconds: float | None = None,
+) -> tuple[str, str]:
+    """Receive long plan generation incrementally so gateways see activity.
+
+    ``httpx`` limits an idle read but a malformed upstream can keep a stream
+    alive forever by occasionally sending a token.  Bound the *whole* plan as
+    well, otherwise a source-analysis card remains at 65% indefinitely.
+    """
     request_payload = dict(payload)
     request_payload["stream"] = True
     chunks: list[str] = []
     response_model = str(payload.get("model") or "")
+    deadline = time.monotonic() + max_duration_seconds if max_duration_seconds else None
     with client.stream("POST", url, headers=headers, json=request_payload) as response:
         response.raise_for_status()
         for line in response.iter_lines():
+            if deadline is not None and time.monotonic() >= deadline:
+                raise TimeoutError("AI 源码分析超过允许时长")
             line = line.strip()
             if not line or not line.startswith("data:"):
                 continue
@@ -516,7 +531,9 @@ def analyze_project_deployment(
         trust_env=False,
         timeout=max(30, min(float(timeout_seconds), 360)),
     ) as client:
-        content, response_model = _stream_ai_text(client, url, headers, payload)
+        content, response_model = _stream_ai_text(
+            client, url, headers, payload, max_duration_seconds=timeout_seconds,
+        )
     if content.startswith("```"):
         content = content.split("\n", 1)[-1].rsplit("```", 1)[0].strip()
     result = json.loads(content)

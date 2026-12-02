@@ -288,7 +288,11 @@ def analyze_project_integrations_service(item_id: str, db: Session, user: User):
         local_services, local_required, local_inferred = services, required, inferred
         plan_error = None
         try:
-            plan = analyze_project_deployment(db, item, source)
+            # Source analysis must remain responsive even when an upstream
+            # model keeps a streaming request open.  The deterministic scan
+            # below is a complete safe fallback, so do not keep the project
+            # at 65% merely waiting for an optional richer plan.
+            plan = analyze_project_deployment(db, item, source, timeout_seconds=120)
         except Exception as exc:
             # Model/deployment analysis is allowed to fall back to the local
             # detector.  SQLAlchemy, however, leaves the whole session in a
