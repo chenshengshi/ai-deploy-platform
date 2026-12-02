@@ -41,3 +41,6 @@ def test_external_source_database_values_override_stale_managed_aliases():
     assert values["YUNZHOU_MYSQL_DATABASE"] == "wms"
     assert values["YUNZHOU_MYSQL_USERNAME"] == "root"
     assert values["YUNZHOU_MYSQL_PASSWORD"] == "current-password"
+    # The platform keeps this selection as policy; it is not application
+    # configuration and must not be written into the release .env file.
+    assert "YUNZHOU_MYSQL_MODE" not in values

@@ -94,6 +94,15 @@ def effective_project_environment(project: Project) -> str:
     values = environment_with_integration_policy(project, "\n".join(
         f"{key}={value}" for key, value in merged_values.items()
     ))
+    # Integration modes are platform policy, not application configuration.
+    # They used to be appended to every generated ``.env`` file, which made
+    # a project that only used MySQL look as if it also required PostgreSQL
+    # and Redis.  Deployment code obtains the policy from
+    # ``integration_modes(project)`` directly; the runtime file should only
+    # contain values actually consumed by the project (or an external
+    # connection alias that its generated Compose explicitly references).
+    for service in ("MYSQL", "REDIS", "POSTGRES"):
+        values.pop(f"YUNZHOU_{service}_MODE", None)
     for service in ("MYSQL", "REDIS"):
         if integration_modes(project).get(service.lower(), "managed") != "external":
             for key, value in managed_values.items():
@@ -102,7 +111,7 @@ def effective_project_environment(project: Project) -> str:
     priority = [
         f"YUNZHOU_{service}_{suffix}"
         for service in ("MYSQL", "POSTGRES", "REDIS")
-        for suffix in ("MODE", "HOST", "PORT", "DATABASE", "USERNAME", "PASSWORD")
+        for suffix in ("HOST", "PORT", "DATABASE", "USERNAME", "PASSWORD")
     ]
     ordered = [key for key in priority if key in values]
     ordered.extend(key for key in values if key not in ordered)
