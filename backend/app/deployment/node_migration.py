@@ -69,6 +69,7 @@ def migration_preview(deployment_id: str, target_node_id: str, db: Session, user
         raise HTTPException(404, "目标服务器不存在或未启用")
     if target.id == source.id:
         raise HTTPException(409, "目标服务器与当前服务器相同")
+    require_reachable_node(target, db)
     state = _managed_state(project)
     return {
         "source_node": {"id": source.id, "name": source.name},
@@ -97,7 +98,6 @@ def migrate_node(item_id: str, body: NodeMigrationIn, db: Session = Depends(get_
     if not preview["ready"]:
         raise HTTPException(409, "该项目包含平台托管数据，暂不允许自动迁移，以防止数据丢失")
     target = db.get(Node, body.node_id)
-    require_reachable_node(target, db)
     candidate = _deploy(
         project.id,
         DeployIn(node_id=target.id),
