@@ -2745,6 +2745,11 @@ function ProjectDetail({
     [showGatewaySettings, setShowGatewaySettings] = useState(false),
     [showDomainConfig, setShowDomainConfig] = useState(false),
     [sourceUpdateProject, setSourceUpdateProject] = useState(null),
+    [projectMigrationOpen, setProjectMigrationOpen] = useState(false),
+    [projectMigrationNodes, setProjectMigrationNodes] = useState([]),
+    [projectMigrationTarget, setProjectMigrationTarget] = useState(""),
+    [projectMigrationPreview, setProjectMigrationPreview] = useState(null),
+    [projectMigrationBusy, setProjectMigrationBusy] = useState(false),
     [rollbackConfirm, setRollbackConfirm] = useState(null),
     [busy, setBusy] = useState(false),
     [saving, setSaving] = useState(false),
@@ -3145,6 +3150,54 @@ function ProjectDetail({
   const selectedNode = (nodes || []).find((item) => item.id === node);
   const latestSuccessfulDeployment = (deployments || []).find((item) => item.status === "success");
   const latestStoppedDeployment = (deployments || []).find((item) => item.status === "stopped" && item.release && item.access_url);
+  const previewProjectMigration = async (nodeId) => {
+    if (!nodeId || !latestSuccessfulDeployment) return;
+    setProjectMigrationBusy(true);
+    setProjectMigrationPreview(null);
+    try {
+      setProjectMigrationPreview(await api(`/deployments/${latestSuccessfulDeployment.id}/migration-preview`, {
+        method: "POST", body: JSON.stringify({ node_id: nodeId }),
+      }));
+    } catch (error) {
+      notify?.(`迁移预检失败：${error.message}`, "error");
+    } finally {
+      setProjectMigrationBusy(false);
+    }
+  };
+  const openProjectMigration = async () => {
+    if (!latestSuccessfulDeployment) return;
+    setProjectMigrationOpen(true);
+    setProjectMigrationPreview(null);
+    setProjectMigrationBusy(true);
+    try {
+      const available = (await api("/nodes")).filter((item) => item.enabled && item.id !== latestSuccessfulDeployment.node_id);
+      setProjectMigrationNodes(available);
+      const target = available[0]?.id || "";
+      setProjectMigrationTarget(target);
+      if (target) await previewProjectMigration(target);
+    } catch (error) {
+      notify?.(`读取目标服务器失败：${error.message}`, "error");
+    } finally {
+      setProjectMigrationBusy(false);
+    }
+  };
+  const startProjectMigration = async () => {
+    if (!latestSuccessfulDeployment || !projectMigrationTarget || !projectMigrationPreview?.ready) return;
+    setProjectMigrationBusy(true);
+    try {
+      const created = await api(`/deployments/${latestSuccessfulDeployment.id}/migrate`, {
+        method: "POST", body: JSON.stringify({ node_id: projectMigrationTarget }),
+      });
+      setProjectMigrationOpen(false);
+      notify?.(`项目迁移已开始：${created.id.slice(0, 8)}。验证通过后才会切换入口。`, "success", 7000);
+      loadDeployments();
+      onDeploymentCreated?.(created);
+    } catch (error) {
+      notify?.(`项目迁移未开始：${error.message}`, "error");
+    } finally {
+      setProjectMigrationBusy(false);
+    }
+  };
   const allocatedHostPort = hostPort || latestSuccessfulDeployment?.host_port || "";
   const allocatedContainerPort = containerPort || latestSuccessfulDeployment?.deployment_plan?.container_port || "";
   const normalizedDomain = String(domain || "").trim().replace(/^https?:\/\//i, "").replace(/\/$/, "");
@@ -3377,12 +3430,19 @@ function ProjectDetail({
                 这里保存长期设置；每次发布实际使用的端口和状态请到“发布记录”查看。
               </span>
             </div>
-            {canEdit && (
-              <button className="ghost" disabled={integrationLoading} onClick={() => analyzeIntegrations(deploymentMode, true)}>
-                {integrationLoading ? <LoaderCircle className="spin" /> : <Bot />}
-                {integrationLoading ? "正在分析..." : "重新分析项目"}
-              </button>
-            )}
+            <div className="toolbar-actions">
+              {canEdit && latestSuccessfulDeployment && (
+                <button className="ghost" onClick={openProjectMigration}>
+                  <Server />迁移项目
+                </button>
+              )}
+              {canEdit && (
+                <button className="ghost" disabled={integrationLoading} onClick={() => analyzeIntegrations(deploymentMode, true)}>
+                  {integrationLoading ? <LoaderCircle className="spin" /> : <Bot />}
+                  {integrationLoading ? "正在分析..." : "重新分析项目"}
+                </button>
+              )}
+            </div>
           </div>
           <div className="project-settings-grid project-settings-primary">
             <Field label="项目名称">
@@ -3789,6 +3849,37 @@ function ProjectDetail({
           }}
         />
       )}{" "}
+      {projectMigrationOpen && (
+        <Modal title="迁移项目到其他服务器" onClose={() => !projectMigrationBusy && setProjectMigrationOpen(false)}>
+          <div className="form-stack">
+            <p className="modal-hint">将停机迁移应用服务、项目数据资源与持久化数据卷；目标节点验证通过后才切换访问入口。</p>
+            <Field label="目标服务器">
+              <select value={projectMigrationTarget} disabled={projectMigrationBusy || !projectMigrationNodes.length} onChange={(event) => {
+                const next = event.target.value;
+                setProjectMigrationTarget(next);
+                previewProjectMigration(next);
+              }}>
+                {!projectMigrationNodes.length && <option value="">没有可用的其他服务器</option>}
+                {projectMigrationNodes.map((item) => <option key={item.id} value={item.id}>{item.name} · {item.last_status}</option>)}
+              </select>
+            </Field>
+            {projectMigrationBusy && <div className="inline-alert info"><LoaderCircle className="spin" /><span>正在核对目标节点、应用服务和数据资源…</span></div>}
+            {projectMigrationPreview && <div className={`inline-alert ${projectMigrationPreview.ready ? "success" : "warning"}`}>
+              <div>
+                <b>{projectMigrationPreview.ready ? "可以停机迁移" : "暂不能迁移"}</b>
+                <span>{projectMigrationPreview.message}</span>
+                {projectMigrationPreview.stateful && <small>将同步：{projectMigrationPreview.state_resources.join("、")}</small>}
+              </div>
+            </div>}
+            <div className="modal-actions">
+              <button className="ghost" disabled={projectMigrationBusy} onClick={() => setProjectMigrationOpen(false)}>取消</button>
+              <button className="primary" disabled={projectMigrationBusy || !projectMigrationPreview?.ready} onClick={startProjectMigration}>
+                {projectMigrationBusy ? <LoaderCircle className="spin" /> : <Server />}确认停机迁移
+              </button>
+            </div>
+          </div>
+        </Modal>
+      )}
       {sourceUpdateProject && (
         <QuickReleaseDialog
           project={sourceUpdateProject}
@@ -4857,9 +4948,6 @@ function DeploymentDetail({ item, onClose, onConfigureDomain, onChanged }) {
           {data.status === "success" && <button className="ghost" onClick={() => onConfigureDomain?.(data)}>
             <Settings />
             {data.project_domain ? "编辑域名" : "配置域名"}
-          </button>}
-          {data.status === "success" && <button className="ghost" onClick={openMigration}>
-            <Server />迁移节点
           </button>}
           {data.status === "success" && data.access_url && (
             <a
