@@ -1759,6 +1759,18 @@ function Projects({ me }) {
   };
   useEffect(() => {
     load();
+    // Presence is derived from browser heartbeats. Refresh this admin-only
+    // list while it is visible so a newly active user is reflected without a
+    // manual page refresh or a disruptive notification.
+    const refresh = () => {
+      if (!document.hidden) load().catch(() => {});
+    };
+    const timer = setInterval(refresh, 15000);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", refresh);
+    };
   }, []);
   useEffect(() => {
     const containsFiles = (event) => [...(event.dataTransfer?.types || [])].includes("Files");
