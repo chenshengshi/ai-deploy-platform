@@ -3827,12 +3827,14 @@ function ProjectDetail({
                   )}
                 </div>
                 <div>
-                  <Badge status={d.status} />
+                  {d.status === "stopped" && ["已被新版本接管", "已迁移至其他服务器"].some((reason) => d.stopped_reason === reason || d.stopped_reason?.startsWith("已迁移至 "))
+                    ? <span className="badge muted"><i />历史版本</span>
+                    : <Badge status={d.status} />}
                   <span>
                     {d.status === "success"
                       ? (d.host_port ? `实际端口 ${d.host_port}` : "端口识别中")
                       : d.status === "stopped"
-                        ? "启动时自动分配"
+                        ? (["已被新版本接管", "已迁移至其他服务器"].some((reason) => d.stopped_reason === reason || d.stopped_reason?.startsWith("已迁移至 ")) ? "可按需切换此版本" : (d.stopped_reason || "已停止，可按需切换此版本"))
                         : d.status === "failed"
                           ? "未占用端口"
                           : "端口分配中"}

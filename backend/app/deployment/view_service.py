@@ -135,6 +135,23 @@ def deployment_view(
     # window after the immutable pipeline log file has been written, so use
     # both sources when extracting lifecycle metadata for detail responses.
     lifecycle_log_text = database_log_text if log_text == database_log_text else f"{log_text}\n{database_log_text}"
+    # ``stopped`` is a terminal operational state, not a reason.  Showing it
+    # alone made an automatically superseded release look identical to one
+    # the user deliberately stopped, and made interrupted tasks look like a
+    # normal switch.  Preserve the compact enum while exposing its cause.
+    stopped_reason = None
+    if item.status == DeployStatus.stopped:
+        if "[接管] 已由新版本" in lifecycle_log_text:
+            stopped_reason = "已被新版本接管"
+        elif "[节点迁移] 已迁移至" in lifecycle_log_text:
+            match = re.findall(r"\[节点迁移\] 已迁移至“([^”]+)”", lifecycle_log_text)
+            stopped_reason = f"已迁移至 {match[-1]}" if match else "已迁移至其他服务器"
+        elif "[恢复] 执行器重启" in lifecycle_log_text:
+            stopped_reason = "平台重启中断，已安全停止"
+        elif "[停止] 已收到请求" in lifecycle_log_text or "[停止] 部署任务已由用户停止" in lifecycle_log_text:
+            stopped_reason = "用户主动停止"
+        else:
+            stopped_reason = "已停止，未在运行"
     rollback_events: list[tuple[int, dict]] = []
     rollback_starts = list(re.finditer(
         r"\[回滚开始\]\s*正在从版本\s+([^\s，,。]+)\s+切换到\s+([^\s，,。]+)",
@@ -379,6 +396,7 @@ def deployment_view(
         "rollback_transition": rollback_transition,
         "auto_repair": auto_repair,
         "rollback_allowed": can_switch_to_release(item),
+        "stopped_reason": stopped_reason,
     })
     data["log_text"] = ""
     return data
