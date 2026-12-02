@@ -20,6 +20,7 @@ from ..deployment.ai_plan import _complete_source_compose
 from ..deployment.analysis_preflight import preflight_ai_deployment_plan
 from ..deployment.settings import get_deployment_settings
 from ..deployment.source_staging import stage_source
+from ..experience import prepare_new_experience
 from ..models import DeploymentExperience, Project, SourceType, User
 
 
