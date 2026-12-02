@@ -20,6 +20,26 @@ from .integration_reconcile import adapt_plan_to_current_integrations, reconcile
 from .integrations import effective_project_environment, environment_values
 from .managed_configuration import ensure_managed_secrets, required_compose_variables
 
+
+def _clean_stale_preflight_dirs(preflight_root: Path, max_age_seconds: int = 24 * 60 * 60) -> None:
+    """Remove only abandoned disposable preflight workspaces.
+
+    ``TemporaryDirectory`` normally removes these automatically.  A host or
+    worker crash can leave an old ``yunzhou-analysis-*`` directory behind,
+    though; it contains copied source/build context and is never a project
+    release.  A preflight has a 15-minute execution limit, so a one-day grace
+    period cannot overlap a live job.
+    """
+    cutoff = time.time() - max_age_seconds
+    for candidate in preflight_root.glob("yunzhou-analysis-*"):
+        try:
+            if candidate.is_dir() and candidate.stat().st_mtime < cutoff:
+                shutil.rmtree(candidate)
+        except OSError:
+            # Cleanup must not make a project's source analysis fail.
+            continue
+
+
 def preflight_ai_deployment_plan(
     source_path: str, plan: dict, project: Project, db=None, previous_error: str = ""
 ) -> dict:
@@ -27,6 +47,7 @@ def preflight_ai_deployment_plan(
     source = Path(source_path).resolve()
     preflight_root = Path(settings.build_data_root) / "builder" / "preflight"
     preflight_root.mkdir(parents=True, exist_ok=True)
+    _clean_stale_preflight_dirs(preflight_root)
     with tempfile.TemporaryDirectory(prefix="yunzhou-analysis-", dir=preflight_root) as temporary:
         rehearsal = Path(temporary) / "source"
         shutil.copytree(

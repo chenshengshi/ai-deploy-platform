@@ -79,14 +79,12 @@ def effective_project_environment(project: Project) -> str:
     managed_values = environment_values((project.managed_env_text or "").strip())
     user_values = environment_values((decrypt(project.env_text_encrypted) or "").strip())
     merged_values = {**managed_values, **user_values}
-    # A project that retains an external integration owns its connection
-    # values. Old managed aliases can remain after a previous managed release;
-    # they must not silently win over the project's real MYSQL_ / DB_ values.
-    # Drop only the stale managed platform aliases, then derive the runtime
-    # aliases afresh from the user-supplied source keys below.
+    # Platform-managed aliases from an older analysis are never application
+    # settings.  Retain them only for an explicitly external integration,
+    # where they are freshly derived from the source project's real keys.
+    # This prevents an old Redis/MySQL plan from leaking into a later plan
+    # that no longer has that dependency.
     for service in ("MYSQL", "REDIS", "POSTGRES"):
-        if integration_modes(project).get(service.lower()) != "external":
-            continue
         for suffix in INTEGRATION_FIELDS[service]:
             key = f"YUNZHOU_{service}_{suffix}"
             if key in managed_values and key not in user_values:
@@ -103,11 +101,6 @@ def effective_project_environment(project: Project) -> str:
     # connection alias that its generated Compose explicitly references).
     for service in ("MYSQL", "REDIS", "POSTGRES"):
         values.pop(f"YUNZHOU_{service}_MODE", None)
-    for service in ("MYSQL", "REDIS"):
-        if integration_modes(project).get(service.lower(), "managed") != "external":
-            for key, value in managed_values.items():
-                if key.startswith(f"YUNZHOU_{service}_") and key != f"YUNZHOU_{service}_MODE":
-                    values[key] = value
     priority = [
         f"YUNZHOU_{service}_{suffix}"
         for service in ("MYSQL", "POSTGRES", "REDIS")

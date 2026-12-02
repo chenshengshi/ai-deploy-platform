@@ -599,25 +599,47 @@ def execute(deployment_id: str) -> None:
                     integration_errors = external_integration_preflight(project, env_text)
                     if integration_errors:
                         raise RuntimeError("[需要配置] " + "；".join(integration_errors))
-                    secret_seed = f"{settings.app_secret}:{project.id}".encode()
-                    db_password = hashlib.sha256(secret_seed + b":mysql").hexdigest()[:28]
-                    root_password = hashlib.sha256(secret_seed + b":mysql-root").hexdigest()[:32]
-                    jwt_secret = hashlib.sha256(secret_seed + b":jwt").hexdigest()
-                    stored_keys = store_managed_values(project, {
-                        "CRM_DB_PASSWORD": db_password,
-                        "CRM_DB_ROOT_PASSWORD": root_password,
-                        "CRM_JWT_SECRET": jwt_secret,
-                    })
-                    if stored_keys:
+                    compose_path = Path(runtime_bundle) / (
+                        compose_split["app_file"] if compose_split else build_file
+                    )
+                    compose_source = compose_path.read_text(encoding="utf-8", errors="ignore")
+                    required_crm_keys = {
+                        key for key in ("CRM_DB_PASSWORD", "CRM_DB_ROOT_PASSWORD", "CRM_JWT_SECRET")
+                        if re.search(r"\$\{" + key + r"(?:[}:?])", compose_source)
+                    }
+                    # Earlier generic plans injected CRM credentials into every
+                    # project.  Remove only platform-managed leftovers when
+                    # this project's final Compose does not reference them;
+                    # user-supplied project variables are kept separately.
+                    legacy_crm_keys = {"CRM_DB_PASSWORD", "CRM_DB_ROOT_PASSWORD", "CRM_JWT_SECRET"}
+                    retained_managed_lines = []
+                    removed_legacy_crm = False
+                    for line in (project.managed_env_text or "").splitlines():
+                        key = line.split("=", 1)[0].strip() if "=" in line else ""
+                        if key in legacy_crm_keys - required_crm_keys:
+                            removed_legacy_crm = True
+                            continue
+                        retained_managed_lines.append(line)
+                    if removed_legacy_crm:
+                        project.managed_env_text = "\n".join(retained_managed_lines).strip() + ("\n" if retained_managed_lines else "")
+                    managed_crm_values: dict[str, str] = {}
+                    if required_crm_keys:
+                        secret_seed = f"{settings.app_secret}:{project.id}".encode()
+                        candidates = {
+                            "CRM_DB_PASSWORD": hashlib.sha256(secret_seed + b":mysql").hexdigest()[:28],
+                            "CRM_DB_ROOT_PASSWORD": hashlib.sha256(secret_seed + b":mysql-root").hexdigest()[:32],
+                            "CRM_JWT_SECRET": hashlib.sha256(secret_seed + b":jwt").hexdigest(),
+                        }
+                        managed_crm_values = {key: candidates[key] for key in required_crm_keys}
+                    stored_keys = store_managed_values(project, managed_crm_values)
+                    if stored_keys or removed_legacy_crm:
                         db.commit()
-                        log(dep.id, "[配置] 已保存平台托管连接信息，可在项目配置中查看\n")
+                        if stored_keys:
+                            log(dep.id, "[配置] 已保存平台托管连接信息，可在项目配置中查看\n")
                     env_text = effective_project_environment(project)
                     compose_env = (
                         f"COMPOSE_PROJECT_NAME={compose_project}\n"
                         f"YUNZHOU_HOST_PORT={host_port}\n"
-                        f"CRM_DB_PASSWORD={db_password}\n"
-                        f"CRM_DB_ROOT_PASSWORD={root_password}\n"
-                        f"CRM_JWT_SECRET={jwt_secret}\n"
                         + ((env_text.rstrip() + "\n") if env_text else "")
                     )
                     code, out = ssh.run(f"printf %s {shlex.quote(compose_env)} > {shlex.quote(remote_dir + '/.env')}")
