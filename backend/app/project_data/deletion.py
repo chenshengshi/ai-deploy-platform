@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 
 from ..audit import audit
 from ..auth import current_user, require
+from ..config import settings
 from ..database import get_db
 from ..project_storage import remove_project_storage
 from ..project_storage import project_root
