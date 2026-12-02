@@ -1,4 +1,4 @@
-import {
+import React, {
   Component,
   Fragment,
   memo,
