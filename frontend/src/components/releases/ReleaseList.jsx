@@ -1,5 +1,5 @@
 import React from "react";
-import { Activity, Boxes, ChevronRight, Code2, Network, RefreshCw, Settings } from "lucide-react";
+import { Activity, Boxes, ChevronRight, Code2, LoaderCircle, Network, RefreshCw, Settings, Trash2 } from "lucide-react";
 import { createPortal } from "react-dom";
 import { useLayoutEffect, useRef, useState } from "react";
 import { time } from "../../formatters";
