@@ -294,17 +294,11 @@ def analyze_project_integrations_service(item_id: str, db: Session, user: User):
             # at 65% merely waiting for an optional richer plan.
             plan = analyze_project_deployment(db, item, source, timeout_seconds=120)
         except Exception as exc:
-            # Model/deployment analysis is allowed to fall back to the local
-            # detector.  SQLAlchemy, however, leaves the whole session in a
-            # failed transaction after any database error.  Continuing with
-            # that poisoned session used to make the later audit INSERT fail
-            # and hide the first, useful error from the user.
-            plan = None
-            plan_error = str(exc)
-            db.rollback()
-            item = db.get(Project, item_id)
-            if not item:
-                raise HTTPException(404, "项目不存在")
+            # Do not present a partial local scan as a successful AI analysis.
+            # The user should see a clear failed state and deliberately retry,
+            # rather than a project lingering in a misleading intermediate
+            # result after a provider timeout or malformed response.
+            raise HTTPException(502, f"AI 源码识别失败：{exc}") from exc
         # Use the same deterministic Compose decision for analysis display and
         # actual publishing.  Previously publishing could discover a complete
         # source Compose later while the settings page still showed the stale
