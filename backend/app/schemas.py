@@ -308,6 +308,10 @@ class DeployIn(BaseModel):
     integration_modes: dict[str, str] | None = None
 
 
+class NodeMigrationIn(BaseModel):
+    node_id: str
+
+
 class QuickReleaseIn(BaseModel):
     """Request a safe source refresh followed by an ordinary release."""
 

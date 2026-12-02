@@ -4455,7 +4455,12 @@ function DeploymentDetail({ item, onClose, onConfigureDomain, onChanged }) {
     [followStageLog, setFollowStageLog] = useState(true),
     [followDetailScroll, setFollowDetailScroll] = useState(true),
     [runtimeSection, setRuntimeSection] = useState("services"),
-    [detailTab, setDetailTab] = useState("pipeline");
+    [detailTab, setDetailTab] = useState("pipeline"),
+    [migrationOpen, setMigrationOpen] = useState(false),
+    [migrationNodes, setMigrationNodes] = useState([]),
+    [migrationTarget, setMigrationTarget] = useState(""),
+    [migrationPreview, setMigrationPreview] = useState(null),
+    [migrationBusy, setMigrationBusy] = useState(false);
   const stageLogRef = useRef(null);
   const detailScrollRef = useRef(null);
   const serviceLogRef = useRef(null);
@@ -4643,6 +4648,52 @@ function DeploymentDetail({ item, onClose, onConfigureDomain, onChanged }) {
       setStopping(false);
     }
   };
+  const previewMigration = async (nodeId) => {
+    if (!nodeId) return;
+    setMigrationBusy(true);
+    setMigrationPreview(null);
+    try {
+      setMigrationPreview(await api(`/deployments/${item.id}/migration-preview`, {
+        method: "POST", body: JSON.stringify({ node_id: nodeId }),
+      }));
+    } catch (error) {
+      setActionError({ summary: "迁移预检失败", detail: error.message });
+    } finally {
+      setMigrationBusy(false);
+    }
+  };
+  const openMigration = async () => {
+    setMigrationOpen(true);
+    setMigrationPreview(null);
+    setMigrationBusy(true);
+    try {
+      const nodes = (await api("/nodes")).filter((node) => node.enabled && node.id !== data.node_id);
+      setMigrationNodes(nodes);
+      const target = nodes[0]?.id || "";
+      setMigrationTarget(target);
+      if (target) await previewMigration(target);
+    } catch (error) {
+      setActionError({ summary: "读取服务器失败", detail: error.message });
+    } finally {
+      setMigrationBusy(false);
+    }
+  };
+  const migrateNode = async () => {
+    if (!migrationTarget || !migrationPreview?.ready) return;
+    setMigrationBusy(true);
+    try {
+      const created = await api(`/deployments/${item.id}/migrate`, {
+        method: "POST", body: JSON.stringify({ node_id: migrationTarget }),
+      });
+      setMigrationOpen(false);
+      setActionError({ summary: "节点迁移已开始", detail: `候选版本正在 ${migrationPreview.target_node.name} 启动与验证；通过后才会切换入口。任务：${created.id.slice(0, 8)}` });
+      onChanged?.();
+    } catch (error) {
+      setActionError({ summary: "节点迁移未开始", detail: error.message });
+    } finally {
+      setMigrationBusy(false);
+    }
+  };
   const downloadFullLog = async () => {
     try {
       const response = await fetch(`/api/deployments/${item.id}/logs/download`, {
@@ -4805,6 +4856,9 @@ function DeploymentDetail({ item, onClose, onConfigureDomain, onChanged }) {
           {data.status === "success" && <button className="ghost" onClick={() => onConfigureDomain?.(data)}>
             <Settings />
             {data.project_domain ? "编辑域名" : "配置域名"}
+          </button>}
+          {data.status === "success" && <button className="ghost" onClick={openMigration}>
+            <Server />迁移节点
           </button>}
           {data.status === "success" && data.access_url && (
             <a
@@ -5511,6 +5565,37 @@ function DeploymentDetail({ item, onClose, onConfigureDomain, onChanged }) {
           onConfirm={stop}
         />
       )}
+      {migrationOpen && (
+        <Modal title="迁移到其他服务器" onClose={() => !migrationBusy && setMigrationOpen(false)}>
+          <div className="form-stack">
+            <p className="modal-hint">平台会先在目标服务器验证当前版本，验证通过后才切换入口并停止旧服务。</p>
+            <Field label="目标服务器">
+              <select value={migrationTarget} disabled={migrationBusy || !migrationNodes.length} onChange={(event) => {
+                const next = event.target.value;
+                setMigrationTarget(next);
+                previewMigration(next);
+              }}>
+                {!migrationNodes.length && <option value="">没有可用的其他服务器</option>}
+                {migrationNodes.map((node) => <option key={node.id} value={node.id}>{node.name} · {node.last_status}</option>)}
+              </select>
+            </Field>
+            {migrationBusy && <div className="inline-alert info"><LoaderCircle className="spin" /><span>正在检查目标服务器与数据资源…</span></div>}
+            {migrationPreview && <div className={`inline-alert ${migrationPreview.ready ? "success" : "warning"}`}>
+              <div>
+                <b>{migrationPreview.ready ? "可以安全迁移" : "需要先迁移数据"}</b>
+                <span>{migrationPreview.message}</span>
+                {migrationPreview.stateful && <small>发现：{migrationPreview.state_resources.join("、")}</small>}
+              </div>
+            </div>}
+            <div className="modal-actions">
+              <button className="ghost" disabled={migrationBusy} onClick={() => setMigrationOpen(false)}>取消</button>
+              <button className="primary" disabled={migrationBusy || !migrationPreview?.ready} onClick={migrateNode}>
+                {migrationBusy ? <LoaderCircle className="spin" /> : <Server />}开始迁移
+              </button>
+            </div>
+          </div>
+        </Modal>
+      )}
     </Modal>
   );
 }
@@ -6002,12 +6087,12 @@ function Nodes() {
           title="删除服务器节点"
           text={deleting.preview.can_delete
             ? `确定删除“${deleting.node.name}”吗？`
-            : `“${deleting.node.name}”仍有运行中的项目`}
+            : `“${deleting.node.name}”仍有 ${deleting.preview.active_projects.length} 个运行中项目`}
           description={deleting.preview.can_delete
             ? (deleting.preview.stopped_record_count
               ? `该节点上的 ${deleting.preview.stopped_record_count} 条已停止发布记录将一并清理。`
               : "该节点没有运行中的项目，可以安全删除。")
-            : `请先停止：${deleting.preview.active_projects.map((item) => item.project_name).join("、")}。停止后再删除节点。`}
+            : `请先停止以下项目：${deleting.preview.active_projects.map((item) => item.project_name).join("、")}。停止后再删除节点。`}
           confirmText={deleting.preview.can_delete ? "删除节点" : "我知道了"}
           onClose={() => setDeleting(null)}
           onConfirm={() => deleting.preview.can_delete ? remove(deleting.node) : setDeleting(null)}

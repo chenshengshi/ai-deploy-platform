@@ -56,7 +56,15 @@ def deploy_from_open_api(item_id: str, body: DeployIn, db: Session, user: User, 
     return _deploy(item_id, body, db, user, publisher_label=publisher_label)
 
 
-def _deploy(item_id: str, body: DeployIn, db: Session, user: User, publisher_label: str = "") -> Deployment:
+def _deploy(
+    item_id: str,
+    body: DeployIn,
+    db: Session,
+    user: User,
+    publisher_label: str = "",
+    trigger: str = "manual",
+    log_prefix: str = "",
+) -> Deployment:
     project, node = db.get(Project, item_id), db.get(Node, body.node_id)
     if not project or not node:
         raise HTTPException(404, "项目或节点不存在")
@@ -114,7 +122,8 @@ def _deploy(item_id: str, body: DeployIn, db: Session, user: User, publisher_lab
     item = Deployment(
         project_id=project.id, node_id=node.id, requested_by=user.id,
         publisher_label=publisher_label.strip()[:100],
-        status=DeployStatus.queued, host_port=plan["host_port"], log_text=plan_log(plan),
+        status=DeployStatus.queued, trigger=trigger, host_port=plan["host_port"],
+        log_text=(log_prefix + plan_log(plan)),
     )
     db.add(item)
     db.flush()

@@ -42,6 +42,7 @@ from .deployment.lifecycle_routes import (
     start_stopped_deployment,
     stop,
 )
+from .deployment.node_migration import router as node_migration_router
 from .project_data.analysis_routes import router as analysis_routes_router
 from .project_data.quick_release import router as quick_release_router
 from .project_data.integration_verification import router as integration_test_router
@@ -95,6 +96,7 @@ app.include_router(release_routes_router)
 app.include_router(inspection_routes_router)
 app.include_router(runtime_view_routes_router)
 app.include_router(lifecycle_routes_router)
+app.include_router(node_migration_router)
 app.include_router(gateway_routes_router)
 app.include_router(chat_routes_router)
 app.include_router(deployment_followup_routes_router)
