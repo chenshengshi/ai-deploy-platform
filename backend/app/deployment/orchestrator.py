@@ -67,6 +67,7 @@ from .naming import compose_project_name, deployment_compose_project_name, proje
 from .plan_fingerprint import actionable_plan_fingerprint
 from .ports import choose_node_port as _choose_node_port
 from .release_runtime import stop_deployment
+from .node_migration_state import migrate_project_state, restore_migration_source
 from .runtime_ports import project_traffic_plan as _project_traffic_plan, traffic_service_roles as _traffic_service_roles
 from .scaling import scale_project_service_all
 from .source_staging import stage_source
@@ -97,6 +98,7 @@ def execute(deployment_id: str) -> None:
     preempted_shared_containers: list[str] = []
     verification_paths: list[str] = []
     workspace_repaired_files: list[str] = []
+    migration_state_transferred = False
     with SessionLocal() as db:
         dep = db.get(Deployment, deployment_id)
         if not dep:
@@ -681,6 +683,10 @@ def execute(deployment_id: str) -> None:
                             raise RuntimeError("[平台配置错误] 外接数据库配置未完整写入发布环境，平台已在启动前停止")
                         log(dep.id, "[外接数据库] 保存配置已完整注入本次发布环境。\n")
                     if compose_split:
+                        migrated_volumes = migrate_project_state(db, dep, project, node)
+                        migration_state_transferred = dep.trigger == "node_migration"
+                        if migrated_volumes:
+                            log(dep.id, "[节点迁移] 数据卷已恢复到目标节点：" + "、".join(migrated_volumes) + "。\n")
                         data_project = compose_split["data_project"]
                         data_file = compose_split["data_file"]
                         data_args = f"--env-file .env -f {shlex.quote(data_file)}"
@@ -1364,6 +1370,11 @@ def execute(deployment_id: str) -> None:
                 restore_preempted_runtime("被停止")
             except Exception as restore_exc:
                 log(dep.id, f"[版本回退失败] {restore_exc}\n")
+            if migration_state_transferred and project:
+                try:
+                    restore_migration_source(db, dep, project)
+                except Exception as restore_exc:
+                    log(dep.id, f"[节点迁移回退失败] 原节点自动恢复失败：{restore_exc}\n")
         except Exception as exc:
             # A flush/commit error (notably a concurrent port reservation)
             # leaves SQLAlchemy's transaction unusable until rollback. Always
@@ -1427,6 +1438,11 @@ def execute(deployment_id: str) -> None:
                 restore_preempted_runtime("验证失败")
             except Exception as restore_exc:
                 log(dep.id, f"[版本回退失败] {restore_exc}\n")
+            if migration_state_transferred and project:
+                try:
+                    restore_migration_source(db, dep, project)
+                except Exception as restore_exc:
+                    log(dep.id, f"[节点迁移回退失败] 原节点自动恢复失败：{restore_exc}\n")
             # Image deletion/pruning is durable work for the worker's idle
             # cleanup queue. Running it here can race another classic build
             # and corrupt Docker/containerd snapshot metadata.

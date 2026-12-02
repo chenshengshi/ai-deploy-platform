@@ -77,11 +77,10 @@ def migration_preview(deployment_id: str, target_node_id: str, db: Session, user
         "release": item.release,
         "stateful": bool(state),
         "state_resources": state,
-        "ready": not state,
+        "ready": True,
         "message": (
-            "目标节点将拉取当前已验证版本；验证通过后自动切换入口并停止旧节点服务。"
-            if not state else
-            "检测到平台托管数据。当前版本会拒绝自动迁移，避免在目标节点创建空数据；请先完成数据迁移能力。"
+            "目标节点将拉取当前已验证版本；停机后会同步项目数据卷，验证通过后切换入口并停止旧节点服务。"
+            if state else "目标节点将拉取当前已验证版本；验证通过后自动切换入口并停止旧节点服务。"
         ),
     }
 
@@ -95,8 +94,6 @@ def preview_node_migration(item_id: str, body: NodeMigrationIn, db: Session = De
 def migrate_node(item_id: str, body: NodeMigrationIn, db: Session = Depends(get_db), user: User = Depends(require(Role.admin, Role.deployer))):
     item, project, _source = _active_release(db, item_id)
     preview = migration_preview(item_id, body.node_id, db, user)
-    if not preview["ready"]:
-        raise HTTPException(409, "该项目包含平台托管数据，暂不允许自动迁移，以防止数据丢失")
     target = db.get(Node, body.node_id)
     candidate = _deploy(
         project.id,
