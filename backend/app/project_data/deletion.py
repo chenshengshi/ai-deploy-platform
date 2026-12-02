@@ -381,11 +381,13 @@ def delete_project(item_id: str, remove_data: bool = False, delete_volumes: str 
             )
         # A reset keeps the project definition and source credentials so the
         # user can immediately re-analyse or redeploy from a clean runtime.
-        # Uploaded source belongs to that retained definition and must not be
-        # removed in reset mode.
-        if not keep_project:
+        # Release files and logs belong to the cleared runtime, not to the
+        # retained project definition, so they must always go away.
+        remove_project_release_storage([deployment.id for deployment in deployments])
+        if keep_project:
+            cleanup_results.append("发布文件快照和发布日志已删除；项目源码及配置已保留")
+        else:
             remove_project_storage(item.id)
-            remove_project_release_storage([deployment.id for deployment in deployments])
             cleanup_results.append("项目源码版本、发布文件快照和发布日志已删除")
     except Exception as exc:
         db.rollback()

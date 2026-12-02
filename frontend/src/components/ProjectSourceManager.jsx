@@ -23,6 +23,7 @@ function SourceStatus({ analysis }) {
 
 export default function ProjectSourceManager({ project, analysis, canEdit, onUpdate }) {
   const isGit = project.source_type === "git";
+  const gitWorkspace = `/data/yunzhou/builder/projects/${project.slug}/runs`;
   const buildRows = analysis?.build_environment || [];
   return (
     <div className="source-manager">
@@ -31,9 +32,10 @@ export default function ProjectSourceManager({ project, analysis, canEdit, onUpd
         {canEdit && <button className="primary" onClick={onUpdate}><RefreshCw />{isGit ? "拉取更新" : "上传新版本"}</button>}
       </div>
       <SourceStatus analysis={analysis} />
-      <section className="source-manager-current">
+      <section className={`source-manager-current${isGit ? " is-git" : ""}`}>
         <div><small>当前来源</small><b>{isGit ? "Git 仓库" : "平台上传"}</b></div>
         <div className="source-manager-location"><small>{isGit ? "仓库地址" : "源码目录"}</small><code title={isGit ? project.git_url : project.source_path}>{isGit ? project.git_url || "未配置" : project.source_path || "平台托管源码"}</code>{isGit && <span><GitBranch />{project.git_branch || "默认分支"}</span>}</div>
+        {isGit && <div className="source-manager-location"><small>构建临时目录</small><code title={gitWorkspace}>{gitWorkspace}</code><span>拉取、分析和构建完成后自动清理</span></div>}
         <div><small>项目标识</small><b>{project.slug}</b></div>
       </section>
       <section className="source-manager-analysis">
