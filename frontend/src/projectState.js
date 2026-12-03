@@ -47,7 +47,7 @@ export function projectCardState(project, deployments, startingIds = new Set()) 
   // Keep the last good version visibly online, while exposing the failed
   // update separately. Deployment failures link directly to their own log.
   if (latest?.status === "failed" && active) return { kind: "online", label: "运行中", secondaryLabel: "新版发布失败", secondaryKind: "error", secondaryAction: "查看原因", secondaryDeployment: latest, action: "访问", deployment: active };
-  if (source.phase === "failed" && active) return { kind: "online", label: "运行中", secondaryLabel: "新版处理失败", secondaryKind: "error", secondaryAction: "查看原因", secondaryScope: "source", action: "访问", deployment: active };
+  if (source.phase === "failed" && active) return { kind: "online", label: "运行中", secondaryLabel: "新版分析失败", secondaryKind: "error", secondaryAction: "查看原因", secondaryScope: "source", action: "访问", deployment: active };
   if (sourceWorking) return { kind: "working", label: source.phase === "analyzing" ? source.label : `${source.label} ${sourceProgress}%`, action: "查看进度" };
   if (pending && active) return { kind: "online", label: "运行中", secondaryLabel: pending.status === "queued" ? "新版等待" : `新版 ${Number(pending.progress || 0)}%`, secondaryKind: "working", action: "访问", deployment: active, pendingDeployment: pending };
   if (pending) return { kind: "working", label: pending.status === "queued" ? "等待部署" : `部署中 ${Number(pending.progress || 0)}%`, action: "查看进度", deployment: pending };
