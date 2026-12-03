@@ -2822,14 +2822,21 @@ function ProjectDetail({
   const projectDetailScrollRef = useRef(null);
   useEffect(() => {
     if (initialFocus !== "source-failure") return undefined;
-    const frame = requestAnimationFrame(() => {
-      // The action for a source failure sits at the bottom of this section.
-      // Put it in view directly instead of leaving the user above the retry button.
+    const scrollToFailureAction = () => {
+      // The detail modal preserves its scroll position across re-renders. Set
+      // this directly (rather than a smooth scroll) so that preservation does
+      // not put the user back in the middle while delayed analysis panels load.
       const modal = projectDetailScrollRef.current;
-      if (modal) modal.scrollTo({ top: modal.scrollHeight, behavior: "smooth" });
-      else deploySectionRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
-    });
-    return () => cancelAnimationFrame(frame);
+      if (modal) modal.scrollTop = modal.scrollHeight - modal.clientHeight;
+      else deploySectionRef.current?.scrollIntoView({ behavior: "auto", block: "end" });
+    };
+    const frame = requestAnimationFrame(scrollToFailureAction);
+    // Integration sections can finish laying out after the dialog has opened.
+    const retry = window.setTimeout(scrollToFailureAction, 350);
+    return () => {
+      cancelAnimationFrame(frame);
+      window.clearTimeout(retry);
+    };
   }, [initialFocus]);
   const envValues = useMemo(() => Object.fromEntries(
     envText.split(/\r?\n/).filter((line) => line.trim() && !line.trim().startsWith("#") && line.includes("="))
