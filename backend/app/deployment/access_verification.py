@@ -12,6 +12,7 @@ from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
 from ..ai import deployment_followup, reconcile_followup_live_state
+from .ai_observer import claim_checkpoint
 from ..chat.diagnostics import diagnose_blank_frontend
 from ..database import SessionLocal
 from ..models import Deployment, Node, Project
@@ -139,6 +140,8 @@ def infer_verified_access_path(source_path: str, ai_plan: dict | None) -> tuple[
 
 def ai_checkpoint(deployment_id: str, stage: str, evidence: str) -> None:
     """Run the AI observer beside the deployment so AI latency never blocks it."""
+    if not claim_checkpoint(deployment_id, stage):
+        return
     def follow():
         try:
             with SessionLocal() as db:

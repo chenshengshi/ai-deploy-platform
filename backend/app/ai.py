@@ -36,6 +36,27 @@ MANAGED_MINIO_FALLBACK = "pgsty/minio:RELEASE.2026-08-04T00-00-00Z"
 _managed_image_cache: dict[str, tuple[float, str]] = {}
 
 
+class AIProviderBusy(RuntimeError):
+    """The configured AI provider explicitly declined work due to load."""
+
+
+def _provider_is_busy(response: httpx.Response) -> bool:
+    if response.status_code == 429:
+        return True
+    try:
+        body = response.text.lower()
+    except Exception:
+        body = ""
+    return any(marker in body for marker in (
+        "rate limit", "too many requests", "requests in 1m", "请求过于频繁",
+    ))
+
+
+def _raise_provider_busy(response: httpx.Response) -> None:
+    if _provider_is_busy(response):
+        raise AIProviderBusy("AI 服务繁忙（上游限流），请稍后重新执行源码分析。")
+
+
 def _preferred_ai_config(db: Session, *, require_key: bool = True) -> AiConfig | None:
     query = db.query(AiConfig).filter(AiConfig.enabled.is_(True))
     if require_key:
@@ -217,7 +238,7 @@ def _post_ai(client: httpx.Client, url: str, headers: dict, payload: dict, max_a
     """
     request_payload = dict(payload)
     response = None
-    retryable_statuses = (429, 500, 502, 503, 504)
+    retryable_statuses = (500, 502, 503, 504)
     for attempt in range(max_attempts):
         try:
             response = client.post(url, headers=headers, json=request_payload)
@@ -236,6 +257,7 @@ def _post_ai(client: httpx.Client, url: str, headers: dict, payload: dict, max_a
                     raise
                 time.sleep(min(2 ** attempt, 8))
                 continue
+        _raise_provider_busy(response)
         if response.status_code not in retryable_statuses:
             return response
         if attempt < max_attempts - 1:
@@ -294,6 +316,7 @@ def _stream_ai_text(
     response_model = str(payload.get("model") or "")
     deadline = time.monotonic() + max_duration_seconds if max_duration_seconds else None
     with client.stream("POST", url, headers=headers, json=request_payload) as response:
+        _raise_provider_busy(response)
         response.raise_for_status()
         for line in response.iter_lines():
             if deadline is not None and time.monotonic() >= deadline:
@@ -767,6 +790,7 @@ def deployment_followup(db: Session, deployment: Deployment, project: Project, n
     headers = {"Authorization": "Bearer " + (decrypt(config.api_key_encrypted) or "")}
     with httpx.Client(proxy=proxy_for(db, url), trust_env=False, timeout=90) as client:
         response = _post_ai(client, url, headers, payload)
+        _raise_provider_busy(response)
         response.raise_for_status()
     content = response.json()["choices"][0]["message"]["content"].strip()
     if content.startswith("```"):

@@ -194,10 +194,14 @@ volumes:
             (root / relative).write_text(content)
         generated.write_text(generated_build.dockerfile)
         return "dockerfile", generated.name, reference_port or generated_build.port
+    recognized = "、".join(sorted(build_profiles)) or "未识别到 package.json、pom.xml、requirements.txt、go.mod 等可构建描述"
     if (root / "Dockerfile").exists():
         raise RuntimeError(
             "平台已将仓库 Dockerfile 作为参考完成扫描，但无法仅凭当前源码安全重新生成等价的经典构建文件；"
-            "请重新执行 AI 源码分析，不会直接复用仓库 Dockerfile"
+            f"识别结果：{recognized}。请检查源码是否完整后重新执行 AI 源码分析；平台不会直接复用仓库 Dockerfile"
         )
-    raise RuntimeError("无法从源码安全生成平台构建文件，请重新执行 AI 源码分析")
+    raise RuntimeError(
+        "平台未能识别可执行的构建入口，无法安全生成构建文件；"
+        f"识别结果：{recognized}。请确认上传内容包含实际应用源码及其构建描述后重新分析"
+    )
 
