@@ -1964,8 +1964,11 @@ function Projects({ me }) {
                     event.stopPropagation();
                     // A failed release already has complete stage logs; open
                     // those directly instead of making users find the record.
-                    if (state.deployment) {
-                      setSelectedDeployment(state.deployment);
+                    if (state.secondaryScope === "source") {
+                      setSelectedDetailTab("settings");
+                      setSelected(x);
+                    } else if (state.secondaryDeployment || state.deployment) {
+                      setSelectedDeployment(state.secondaryDeployment || state.deployment);
                     } else {
                       setSelectedDetailTab("settings");
                       setSelected(x);
