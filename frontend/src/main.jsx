@@ -3476,9 +3476,9 @@ function ProjectDetail({
                 </button>
               )}
               {canEdit && (
-                <button className="ghost project-action-button" disabled={integrationLoading} onClick={() => analyzeIntegrations(deploymentMode, true)}>
-                  {integrationLoading ? <LoaderCircle className="spin" /> : <Sparkles />}
-                  {integrationLoading ? "正在分析..." : "重新分析项目"}
+                <button className="ghost project-action-button" disabled={integrationLoading || sourceIsBusy} onClick={() => analyzeIntegrations(deploymentMode, true)}>
+                  {integrationLoading || sourceIsBusy ? <LoaderCircle className="spin" /> : <Sparkles />}
+                  {integrationLoading || sourceIsBusy ? "正在分析..." : "重新分析项目"}
                 </button>
               )}
             </div>
