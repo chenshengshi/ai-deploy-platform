@@ -580,7 +580,7 @@ tbody tr:last-child td {
   display: flex;
   flex-direction: column;
   cursor: pointer;
-  height: 280px;
+  height: 248px;
   position: relative;
   box-sizing: border-box;
 }

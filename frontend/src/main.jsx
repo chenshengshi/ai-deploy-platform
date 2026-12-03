@@ -1935,8 +1935,9 @@ function Projects({ me }) {
                 <div className="project-title">
                   <h3 title={x.name}>{x.name}</h3>
                   <div className="project-subtitle">
-                    <span>{x.slug}</span>
-                    {x.external_source_name && <small className="project-external-source">来源：{x.external_source_name}</small>}
+                    {x.external_source_name
+                      ? <small className="project-external-source">来源：{x.external_source_name}</small>
+                      : <span>应用项目</span>}
                   </div>
                 </div>
               </div>
@@ -1944,7 +1945,6 @@ function Projects({ me }) {
                 {facts ? (
                   <>
                     <strong>{facts.services || "已识别运行架构"}</strong>
-                    <p>{facts.summary}</p>
                     <small>{facts.facts.slice(0, 3).join(" · ")}</small>
                   </>
                 ) : (
