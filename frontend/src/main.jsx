@@ -1933,8 +1933,10 @@ function Projects({ me }) {
               </div>
               <div className="project-title">
                 <h3>{x.name}</h3>
-                <span>{x.slug}</span>
-                {x.external_source_name && <small className="project-external-source">来源：{x.external_source_name}</small>}
+                <div className="project-subtitle">
+                  <span>{x.slug}</span>
+                  {x.external_source_name && <small className="project-external-source">来源：{x.external_source_name}</small>}
+                </div>
               </div>
               <div className="project-card-body">
                 {facts ? (
