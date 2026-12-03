@@ -1943,7 +1943,7 @@ function Projects({ me }) {
                     <small>{facts.facts.slice(0, 3).join(" · ")}</small>
                   </>
                 ) : (
-                  <p>{x.description || projectSourceState(x).label}</p>
+                  <p>{x.description || (state.kind === "online" ? "服务正在运行" : projectSourceState(x).label)}</p>
                 )}
                 {state.deployment?.release && <small>版本 {shortRelease(state.deployment.release)}</small>}
               </div>
