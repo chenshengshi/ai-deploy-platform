@@ -248,7 +248,7 @@ def analyze_project_integrations_service(item_id: str, db: Session, user: User):
             # model keeps a streaming request open.  The deterministic scan
             # below is a complete safe fallback, so do not keep the project
             # at 65% merely waiting for an optional richer plan.
-            plan = analyze_project_deployment(db, item, source, timeout_seconds=120)
+            plan = analyze_project_deployment(db, item, source, timeout_seconds=300)
         except Exception as exc:
             # AI is an enhancement, not the sole release gate.  The source
             # has already been staged and inspected locally above; preserve

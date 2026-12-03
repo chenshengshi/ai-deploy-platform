@@ -138,7 +138,7 @@ def _job_view(db: Session, job: OpenApiDeploymentJob, external_project_id: str) 
 async def submit_archive_deployment(
     tasks: BackgroundTasks,
     external_project_id: str = Form(..., min_length=1, max_length=160),
-    project_name: str = Form(..., min_length=1, max_length=120),
+    project_name: str = Form(..., min_length=1, max_length=24),
     archive: UploadFile = File(...),
     node_id: str | None = Form(default=None),
     db: Session = Depends(get_db),
@@ -229,7 +229,7 @@ def submit_image_deployment(
 async def submit_image_archive(
     tasks: BackgroundTasks,
     external_project_id: str = Form(..., min_length=1, max_length=160),
-    project_name: str = Form(..., min_length=1, max_length=120),
+    project_name: str = Form(..., min_length=1, max_length=24),
     container_port: int = Form(..., ge=1, le=65535),
     archive: UploadFile = File(...),
     node_id: str | None = Form(default=None),

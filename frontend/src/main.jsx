@@ -2819,10 +2819,15 @@ function ProjectDetail({
   const runtimePendingRef = useRef(false);
   const integrationPendingRef = useRef(false);
   const deploySectionRef = useRef(null);
+  const projectDetailScrollRef = useRef(null);
   useEffect(() => {
     if (initialFocus !== "source-failure") return undefined;
     const frame = requestAnimationFrame(() => {
-      deploySectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+      // The action for a source failure sits at the bottom of this section.
+      // Put it in view directly instead of leaving the user above the retry button.
+      const modal = projectDetailScrollRef.current;
+      if (modal) modal.scrollTo({ top: modal.scrollHeight, behavior: "smooth" });
+      else deploySectionRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
     });
     return () => cancelAnimationFrame(frame);
   }, [initialFocus]);
@@ -3420,7 +3425,7 @@ function ProjectDetail({
     </div>
   ) : null;
   return (
-    <Modal className="project-detail-modal" title={project.name} headerActions={projectLifecycleActions} onClose={onClose} wide>
+    <Modal className="project-detail-modal" title={project.name} headerActions={projectLifecycleActions} onClose={onClose} scrollRef={projectDetailScrollRef} wide>
       <div className="project-tabs">
         <button
           className={tab === "settings" ? "active" : ""}
