@@ -231,7 +231,7 @@ class ProjectGitRepository(BaseModel):
 
 
 class ProjectCreate(BaseModel):
-    name: str
+    name: str = Field(min_length=1, max_length=24)
     slug: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{1,62}$")
     description: str = ""
     source_type: SourceType = SourceType.upload
@@ -249,7 +249,7 @@ class ProjectCreate(BaseModel):
 
 
 class ProjectUpdate(BaseModel):
-    name: str | None = Field(default=None, min_length=1, max_length=120)
+    name: str | None = Field(default=None, min_length=1, max_length=24)
     domain: str | None = Field(default=None, max_length=255)
     container_port: int | None = Field(default=None, ge=1, le=65535)
     host_port: int | None = Field(default=None, ge=1, le=65535)

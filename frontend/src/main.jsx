@@ -1928,14 +1928,16 @@ function Projects({ me }) {
               key={x.id}
               onClick={() => setSelected(x)}
             >
-              <div className="project-icon">
-                <Code2 />
-              </div>
-              <div className="project-title">
-                <h3>{x.name}</h3>
-                <div className="project-subtitle">
-                  <span>{x.slug}</span>
-                  {x.external_source_name && <small className="project-external-source">来源：{x.external_source_name}</small>}
+              <div className="project-heading">
+                <div className="project-icon">
+                  <Code2 />
+                </div>
+                <div className="project-title">
+                  <h3 title={x.name}>{x.name}</h3>
+                  <div className="project-subtitle">
+                    <span>{x.slug}</span>
+                    {x.external_source_name && <small className="project-external-source">来源：{x.external_source_name}</small>}
+                  </div>
                 </div>
               </div>
               <div className="project-card-body">
@@ -2334,12 +2336,13 @@ function ProjectModal({ onClose, onDone, onBackground, onWorkflowStart, onProgre
       <div className="quick-deploy">
         <Field
           label="上传名称（项目名称）"
-          hint="可自行修改；选择文件后仅在这里为空时自动带出文件夹或压缩包名称"
+          hint="最多 24 个字符；选择文件后仅在这里为空时自动带出文件夹或压缩包名称"
         >
           <input
             placeholder="例如：客户门户系统"
             value={form.name}
             onChange={(e) => set("name", e.target.value)}
+            maxLength={24}
           />
         </Field>
         <div className="quick-step">
@@ -3290,7 +3293,7 @@ function ProjectDetail({
     : sourceIsBusy
       ? sourceState.label
       : sourceFailed
-        ? "源码处理失败"
+        ? "重新分析"
         : "部署新版本";
   const hasRunningRelease = (deployments || []).some((item) => item.status === "success");
   const activeRuntimeEnvironment = (runtime?.environments || []).find(
@@ -3475,12 +3478,6 @@ function ProjectDetail({
                   <ArrowRightLeft />迁移项目
                 </button>
               )}
-              {canEdit && (
-                <button className="ghost project-action-button" disabled={integrationLoading || sourceIsBusy} onClick={() => analyzeIntegrations(deploymentMode, true)}>
-                  {integrationLoading || sourceIsBusy ? <LoaderCircle className="spin" /> : <Sparkles />}
-                  {integrationLoading || sourceIsBusy ? "正在分析..." : "重新分析项目"}
-                </button>
-              )}
             </div>
           </div>
           <div className="project-settings-grid project-settings-primary">
@@ -3489,6 +3486,7 @@ function ProjectDetail({
                 disabled={!canEdit}
                 value={name}
                 onChange={(e) => setName(e.target.value)}
+                maxLength={24}
               />
             </Field>
             <Field label="访问配置" hint="域名、HTTP/HTTPS、端口和证书在这里统一管理">
@@ -3755,10 +3753,10 @@ function ProjectDetail({
             </Field>
             <button
               className="primary"
-              disabled={!node || busy || !canEdit || !!activeDeployment || sourceIsBusy || sourceFailed}
-              onClick={deploy}
+              disabled={!node || busy || !canEdit || !!activeDeployment || sourceIsBusy}
+              onClick={sourceFailed ? () => analyzeIntegrations(deploymentMode, true) : deploy}
             >
-              {busy || sourceIsBusy ? <LoaderCircle className="spin" /> : <Play />}
+              {busy || sourceIsBusy ? <LoaderCircle className="spin" /> : sourceFailed ? <Sparkles /> : <Play />}
               {deployButtonText}
             </button>
           </div>

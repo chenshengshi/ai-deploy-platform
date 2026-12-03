@@ -598,10 +598,10 @@ tbody tr:last-child td {
   color: #655df0;
   display: grid;
   place-items: center;
-  float: left;
-  margin-right: 11px;
+  flex: 0 0 36px;
 }
-.project-title { min-width: 0; }
+.project-heading { display: flex; align-items: flex-start; gap: 11px; min-width: 0; }
+.project-title { flex: 1 1 auto; min-width: 0; }
 .project-title h3 {
   margin: 0 0 3px;
   font-size: 15px;
@@ -635,7 +635,6 @@ tbody tr:last-child td {
 }
 
 .project-card-body {
-  clear: both;
   min-height: 0;
   padding-top: 12px;
   display: flex;
