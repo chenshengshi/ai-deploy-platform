@@ -256,12 +256,21 @@ def _reconcile_restored_runtime(deployment_ids: list[str]) -> None:
             if not deployment:
                 continue
             try:
-                if runtime_snapshot(deployment, db, force=True).get("application_runtime"):
+                # Runtime discovery intentionally ignores stopped history.
+                # Temporarily mark this restored candidate live only while
+                # probing, then retain it only when Docker has real ready app
+                # containers for the release.
+                deployment.status = DeployStatus.success
+                db.flush()
+                snapshot = runtime_snapshot(deployment, db, force=True)
+                if snapshot.get("ready_application_instances", 0) > 0:
                     deployment.status = DeployStatus.success
                     deployment.error = None
                 else:
+                    deployment.status = DeployStatus.stopped
                     deployment.error = "平台从备份恢复，节点上未发现运行中的应用。"
             except Exception:
+                deployment.status = DeployStatus.stopped
                 deployment.error = "平台从备份恢复，暂时无法连接原节点核验应用状态。"
         db.commit()
 
@@ -298,7 +307,7 @@ def restore_backup(
         ).start()
         return {
             "ok": True,
-            "message": "平台数据已恢复。项目不会自动启动，节点状态将在重新连接后核验。",
+            "message": "平台数据已恢复。不会额外启动项目；原本运行的容器会保留，并按真实状态核验。",
         }
     except HTTPException:
         db.rollback()

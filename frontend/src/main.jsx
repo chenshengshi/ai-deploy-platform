@@ -7421,7 +7421,7 @@ function BackupSettings({ notify }) {
           <b>恢复说明</b>
           <p>
             服务器密码、Git 凭据、AI Key 等保持加密状态。恢复时必须保留当前
-            ENCRYPTION_KEY。恢复后平台会核验节点真实状态，不会自动启动项目；Git 项目会按仓库记录重新拉取，上传项目需要重新上传原包。
+            ENCRYPTION_KEY。恢复不会额外启动项目；原本运行的容器会保留，并按节点真实状态核验。Git 项目会按仓库记录重新拉取，上传项目需要重新上传原包。
           </p>
         </div>
       </div>
@@ -7508,7 +7508,7 @@ function BackupSettings({ notify }) {
         <Modal title="恢复平台备份" onClose={() => !restoring && setRestoreFile(null)}>
           <div className="modal-body">
             <div className="alert warning">
-              将以“{restoreFile.name}”覆盖当前平台的用户、项目、节点、配置与发布记录。系统会先自动创建当前备份；项目不会自动启动，随后按节点真实容器状态核验。
+              将以“{restoreFile.name}”覆盖当前平台的用户、项目、节点、配置与发布记录。系统会先自动创建当前备份；不会额外启动项目，原本运行的容器会保留并按真实状态核验。
             </div>
             <Field label="输入“恢复平台”确认">
               <input autoFocus value={restoreConfirm} onChange={(event) => setRestoreConfirm(event.target.value)} placeholder="恢复平台" />
