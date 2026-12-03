@@ -1736,6 +1736,7 @@ function Projects({ me }) {
     [show, setShow] = useState(false),
     [showCredential, setShowCredential] = useState(false),
     [selected, setSelected] = useState(null),
+    [selectedDetailTab, setSelectedDetailTab] = useState("settings"),
     [selectedDeployment, setSelectedDeployment] = useState(null),
     [quickRelease, setQuickRelease] = useState(null),
     [droppedFiles, setDroppedFiles] = useState([]),
@@ -1959,7 +1960,17 @@ function Projects({ me }) {
                 </span>
                 <ProjectCardActions
                   secondaryAction={state.secondaryAction}
-                  onSecondary={(event) => { event.stopPropagation(); setSelected(x); }}
+                  onSecondary={(event) => {
+                    event.stopPropagation();
+                    // A failed release already has complete stage logs; open
+                    // those directly instead of making users find the record.
+                    if (state.deployment) {
+                      setSelectedDeployment(state.deployment);
+                    } else {
+                      setSelectedDetailTab("settings");
+                      setSelected(x);
+                    }
+                  }}
                   canUpdate={me.role !== "viewer" && !!state.deployment}
                   updateLoading={state.secondaryKind === "working"}
                   onUpdate={(event) => openQuickRelease(x, state, event)}
@@ -2010,6 +2021,7 @@ function Projects({ me }) {
       {selected && (
         <ProjectDetail
           project={selected}
+          initialTab={selectedDetailTab}
           canEdit={me.role !== "viewer"}
           notify={notify}
           refreshRevision={detailRevision}
@@ -2032,7 +2044,7 @@ function Projects({ me }) {
           onOpenDeployment={(deployment) => {
             setSelectedDeployment(deployment);
           }}
-          onClose={() => setSelected(null)}
+          onClose={() => { setSelected(null); setSelectedDetailTab("settings"); }}
         />
       )}{" "}
       {selectedDeployment && (
@@ -2726,6 +2738,7 @@ function CredentialModal({ onClose, onSaved }) {
 
 function ProjectDetail({
   project,
+  initialTab = "settings",
   canEdit,
   onUpdated,
   onDeploymentCreated,
@@ -2735,7 +2748,7 @@ function ProjectDetail({
   onOpenDeployment,
   refreshRevision = 0,
 }) {
-  const [tab, setTab] = useState("settings"),
+  const [tab, setTab] = useState(initialTab),
     [showDelete, setShowDelete] = useState(false),
     [nodes, setNodes] = useState(null),
     [nodeError, setNodeError] = useState(""),
@@ -7419,6 +7432,10 @@ function BackupSettings({ notify }) {
         </div>
       ) : data.items.length ? (
         <div className="panel">
+          <div className="backup-import-row">
+            <div><b>从本地恢复</b><span>上传其他平台下载的备份包</span></div>
+            <button className="ghost" disabled={busy || restoring} onClick={() => restoreInput.current?.click()}><Upload />选择备份文件</button>
+          </div>
           <div className="backup-list-head">
             <b>已有备份</b>
           </div>
@@ -7463,10 +7480,6 @@ function BackupSettings({ notify }) {
                 ))}
               </tbody>
             </table>
-          </div>
-          <div className="backup-import-row">
-            <div><b>从本地恢复</b><span>上传其他平台下载的备份包</span></div>
-            <button className="ghost" disabled={busy || restoring} onClick={() => restoreInput.current?.click()}><Upload />选择备份文件</button>
           </div>
         </div>
       ) : (
