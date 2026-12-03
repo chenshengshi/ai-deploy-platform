@@ -9,9 +9,9 @@ from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse
-from sqlalchemy import select
+from sqlalchemy import DateTime, Enum as SqlEnum, select
 from sqlalchemy.orm import Session
 
 from .ai import analyze_backup_scope
@@ -19,7 +19,8 @@ from .audit import audit, cleanup_audit_logs
 from .auth import require
 from .config import settings
 from .database import Base, SessionLocal, get_db
-from .models import Role, User
+from .deployment.runtime_snapshot import runtime_snapshot
+from .models import Deployment, DeployStatus, Role, User
 
 
 router = APIRouter()
@@ -30,6 +31,7 @@ BACKUP_EXCLUDED_DIRS = {
 }
 _backup_scheduler_started = False
 _backup_lock = threading.Lock()
+_restore_lock = threading.Lock()
 _last_audit_cleanup_date: str | None = None
 
 
@@ -164,6 +166,119 @@ def perform_backup(db: Session, user: User | None = None) -> dict:
     finally:
         shutil.rmtree(temp_dir, ignore_errors=True)
         _backup_lock.release()
+
+
+def _backup_payload(upload: UploadFile) -> tuple[dict, dict]:
+    """Read the two expected members without ever extracting an upload."""
+    try:
+        with tarfile.open(fileobj=upload.file, mode="r:gz") as archive:
+            manifest_member = archive.getmember("manifest.json")
+            database_member = archive.getmember("database.json")
+            manifest_file = archive.extractfile(manifest_member)
+            database_file = archive.extractfile(database_member)
+            manifest = json.loads(manifest_file.read().decode("utf-8")) if manifest_file else None
+            database = json.loads(database_file.read().decode("utf-8")) if database_file else None
+    except (tarfile.TarError, KeyError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise HTTPException(400, "备份文件无效：需要包含 database.json 和 manifest.json") from exc
+    if not isinstance(manifest, dict) or not isinstance(database, dict):
+        raise HTTPException(400, "备份文件内容不正确")
+    if manifest.get("database") != "database.json":
+        raise HTTPException(400, "备份格式不受支持")
+    return manifest, database
+
+
+def _restore_value(column, value):
+    if value is None:
+        return None
+    if isinstance(column.type, DateTime) and isinstance(value, str):
+        return datetime.fromisoformat(value.replace("Z", "+00:00"))
+    if isinstance(column.type, SqlEnum) and column.type.enum_class and isinstance(value, str):
+        return column.type.enum_class(value)
+    return value
+
+
+def _restore_database(db: Session, payload: dict) -> None:
+    tables = list(Base.metadata.sorted_tables)
+    expected = {table.name for table in tables}
+    unknown = set(payload) - expected
+    if unknown:
+        raise HTTPException(400, "备份来自不兼容的平台版本")
+    for table in reversed(tables):
+        db.execute(table.delete())
+    for table in tables:
+        rows = payload.get(table.name, [])
+        if not isinstance(rows, list):
+            raise HTTPException(400, f"备份中的 {table.name} 格式不正确")
+        if rows:
+            normalized = [{
+                key: _restore_value(table.c[key], value)
+                for key, value in row.items() if key in table.c
+            } for row in rows if isinstance(row, dict)]
+            if len(normalized) != len(rows):
+                raise HTTPException(400, f"备份中的 {table.name} 包含无效记录")
+            db.execute(table.insert(), normalized)
+    # A queued pipeline cannot safely resume after restoring a database.
+    # Completed releases, however, are checked against the real node: a
+    # restore on the original platform can legitimately remain running.
+    for deployment in db.scalars(select(Deployment).where(
+        Deployment.status.in_([DeployStatus.queued, DeployStatus.running])
+    )).all():
+        deployment.status = DeployStatus.stopped
+        deployment.error = "平台从备份恢复，中断的发布任务不会自动继续。"
+    deployments = db.scalars(select(Deployment).where(
+        Deployment.status == DeployStatus.success
+    ).order_by(Deployment.project_id, Deployment.created_at.desc())).all()
+    seen_projects: set[str] = set()
+    for deployment in deployments:
+        if deployment.project_id in seen_projects:
+            continue
+        seen_projects.add(deployment.project_id)
+        try:
+            live = runtime_snapshot(deployment, db, force=True)
+            if live.get("application_runtime"):
+                continue
+        except Exception:
+            pass
+        deployment.status = DeployStatus.stopped
+        deployment.error = "平台从备份恢复，未在节点上核验到运行中的应用。"
+
+
+@router.post("/api/settings/backups/restore")
+def restore_backup(
+    archive: UploadFile = File(...),
+    confirmation: str = Form(""),
+    db: Session = Depends(get_db),
+    user: User = Depends(require(Role.admin)),
+):
+    if confirmation != "恢复平台":
+        raise HTTPException(400, "请输入“恢复平台”以确认恢复")
+    if not (archive.filename or "").endswith(".tar.gz"):
+        raise HTTPException(400, "请选择平台备份 .tar.gz 文件")
+    if not _restore_lock.acquire(blocking=False):
+        raise HTTPException(409, "已有恢复任务正在执行")
+    try:
+        active = db.scalar(select(Deployment.id).where(Deployment.status.in_([DeployStatus.queued, DeployStatus.running])))
+        if active:
+            raise HTTPException(409, "当前有发布任务正在运行，完成或停止后才能恢复平台备份")
+        manifest, payload = _backup_payload(archive)
+        # Keep a recoverable checkpoint before any destructive database work.
+        perform_backup(db, user)
+        db.rollback()
+        _restore_database(db, payload)
+        audit(db, db.get(User, user.id), "restore_backup", "system", detail=str(manifest.get("created_at") or ""))
+        db.commit()
+        return {
+            "ok": True,
+            "message": "平台数据已恢复。项目不会自动启动，节点状态将在重新连接后核验。",
+        }
+    except HTTPException:
+        db.rollback()
+        raise
+    except Exception as exc:
+        db.rollback()
+        raise HTTPException(502, f"恢复失败，当前数据未被替换：{exc}") from exc
+    finally:
+        _restore_lock.release()
 
 
 def backup_scheduler_loop() -> None:

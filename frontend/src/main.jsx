@@ -7185,11 +7185,15 @@ function BackupSettings({ notify }) {
     [busy, setBusy] = useState(false),
     [saving, setSaving] = useState(false),
     [deleting, setDeleting] = useState(null),
+    [restoreFile, setRestoreFile] = useState(null),
+    [restoreConfirm, setRestoreConfirm] = useState(""),
+    [restoring, setRestoring] = useState(false),
     [schedule, setSchedule] = useState({
       enabled: false,
       time: "02:00",
       retention: 10,
     });
+  const restoreInput = useRef(null);
   const load = () =>
     api("/settings/backups")
       .then((x) => {
@@ -7261,6 +7265,31 @@ function BackupSettings({ notify }) {
       notify(e.message, "error");
     }
   };
+  const selectRestoreFile = (event) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (file) {
+      setRestoreConfirm("");
+      setRestoreFile(file);
+    }
+  };
+  const restore = async () => {
+    if (restoreConfirm !== "恢复平台") return;
+    setRestoring(true);
+    try {
+      const form = new FormData();
+      form.append("archive", restoreFile);
+      form.append("confirmation", restoreConfirm);
+      const result = await api("/settings/backups/restore", { method: "POST", body: form });
+      setRestoreFile(null);
+      notify(result.message || "平台数据已恢复，请重新登录", "success", 7000);
+      setTimeout(() => logout(), 900);
+    } catch (e) {
+      notify(e.message, "error");
+    } finally {
+      setRestoring(false);
+    }
+  };
   const size = (n) =>
     n > 1073741824
       ? `${(n / 1073741824).toFixed(2)} GB`
@@ -7278,6 +7307,10 @@ function BackupSettings({ notify }) {
         <button className="primary" disabled={busy} onClick={create}>
           {busy ? <LoaderCircle className="spin" /> : <FileArchive />}
           {busy ? "AI 正在分析并备份..." : "立即创建备份"}
+        </button>
+        <input ref={restoreInput} type="file" accept=".tar.gz,application/gzip" hidden onChange={selectRestoreFile} />
+        <button className="ghost" disabled={busy || restoring} onClick={() => restoreInput.current?.click()}>
+          <Upload />恢复备份
         </button>
       </div>
       <div className="backup-settings-grid">
@@ -7370,7 +7403,7 @@ function BackupSettings({ notify }) {
           <b>恢复说明</b>
           <p>
             服务器密码、Git 凭据、AI Key 等保持加密状态。恢复时必须保留当前
-            ENCRYPTION_KEY。Git 项目会按仓库记录重新拉取；上传项目需要重新上传原包。
+            ENCRYPTION_KEY。恢复后平台会核验节点真实状态，不会自动启动项目；Git 项目会按仓库记录重新拉取，上传项目需要重新上传原包。
           </p>
         </div>
       </div>
@@ -7440,6 +7473,24 @@ function BackupSettings({ notify }) {
           onClose={() => setDeleting(null)}
           onConfirm={remove}
         />
+      )}
+      {restoreFile && (
+        <Modal title="恢复平台备份" onClose={() => !restoring && setRestoreFile(null)}>
+          <div className="modal-body">
+            <div className="alert warning">
+              将以“{restoreFile.name}”覆盖当前平台的用户、项目、节点、配置与发布记录。系统会先自动创建当前备份；项目不会自动启动，随后按节点真实容器状态核验。
+            </div>
+            <Field label="输入“恢复平台”确认">
+              <input autoFocus value={restoreConfirm} onChange={(event) => setRestoreConfirm(event.target.value)} placeholder="恢复平台" />
+            </Field>
+          </div>
+          <div className="modal-actions">
+            <button className="ghost" disabled={restoring} onClick={() => setRestoreFile(null)}>取消</button>
+            <button className="danger-button" disabled={restoring || restoreConfirm !== "恢复平台"} onClick={restore}>
+              {restoring && <LoaderCircle className="spin" />}确认恢复并重新登录
+            </button>
+          </div>
+        </Modal>
       )}
     </>
   );
