@@ -5,6 +5,8 @@ import tarfile
 import tempfile
 import threading
 import time
+import os
+import subprocess
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 from zoneinfo import ZoneInfo
@@ -12,6 +14,7 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from sqlalchemy import DateTime, Enum as SqlEnum, select
+from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session
 
 from .ai import analyze_backup_scope
@@ -108,6 +111,22 @@ def backup_source_inventory() -> dict:
     }
 
 
+def _postgres_args() -> tuple[list[str], dict[str, str]]:
+    url = make_url(settings.database_url)
+    if not url.host or not url.database or not url.username:
+        raise RuntimeError("平台数据库连接配置不完整")
+    environment = dict(os.environ)
+    if url.password:
+        environment["PGPASSWORD"] = url.password
+    return ["--host", url.host, "--port", str(url.port or 5432), "--username", url.username, "--dbname", url.database], environment
+
+
+def _run_postgres_tool(command: list[str], environment: dict[str, str]) -> None:
+    result = subprocess.run(command, env=environment, capture_output=True, text=True, timeout=180)
+    if result.returncode:
+        raise RuntimeError((result.stderr or result.stdout or "PostgreSQL 工具执行失败")[-700:])
+
+
 def perform_backup(db: Session, user: User | None = None) -> dict:
     if not _backup_lock.acquire(blocking=False):
         raise HTTPException(409, "已有备份任务正在执行")
@@ -118,26 +137,19 @@ def perform_backup(db: Session, user: User | None = None) -> dict:
     target = root / f"yunzhou-backup-{stamp}.tar.gz"
     temp_dir = Path(tempfile.mkdtemp(prefix="yunzhou-backup-", dir=root))
     try:
-        dump_file = temp_dir / "database.json"
-        database_export = {}
-        for table in Base.metadata.sorted_tables:
-            rows = db.execute(select(table)).mappings().all()
-            database_export[table.name] = [dict(row) for row in rows]
-        dump_file.write_text(
-            json.dumps(
-                database_export,
-                ensure_ascii=False,
-                indent=2,
-                default=lambda value: value.isoformat() if hasattr(value, "isoformat") else str(value),
-            ),
-            encoding="utf-8",
-        )
+        dump_file = temp_dir / "database.dump"
+        args, environment = _postgres_args()
+        _run_postgres_tool([
+            "pg_dump", "--format=custom", "--no-owner", "--no-privileges",
+            "--file", str(dump_file), *args,
+        ], environment)
         inventory = backup_source_inventory()
         analysis = analyze_backup_scope(db, inventory)
         manifest = {
             "app": settings.app_name,
             "created_at": now_local.isoformat(),
-            "database": "database.json",
+            "database": "database.dump",
+            "database_format": "postgresql-custom",
             "uploads": False,
             "source_recovery": "Git 项目按仓库地址、分支和提交重新拉取；上传项目需由用户重新上传原包。",
             "excluded_directories": sorted(BACKUP_EXCLUDED_DIRS),
@@ -147,7 +159,7 @@ def perform_backup(db: Session, user: User | None = None) -> dict:
         manifest_path = temp_dir / "manifest.json"
         manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
         with tarfile.open(target, "w:gz") as archive:
-            archive.add(dump_file, arcname="database.json")
+            archive.add(dump_file, arcname="database.dump")
             archive.add(manifest_path, arcname="manifest.json")
         retention = load_backup_config()["retention"]
         for old in backup_items()[retention:]:
@@ -168,23 +180,40 @@ def perform_backup(db: Session, user: User | None = None) -> dict:
         _backup_lock.release()
 
 
-def _backup_payload(upload: UploadFile) -> tuple[dict, dict]:
+def _backup_payload(upload: UploadFile) -> tuple[dict, dict | Path]:
     """Read the two expected members without ever extracting an upload."""
     try:
         with tarfile.open(fileobj=upload.file, mode="r:gz") as archive:
             manifest_member = archive.getmember("manifest.json")
-            database_member = archive.getmember("database.json")
+            database_name = str(manifest.get("database") or "database.json")
+            if database_name not in {"database.json", "database.dump"}:
+                raise HTTPException(400, "备份格式不受支持")
+            database_member = archive.getmember(database_name)
             manifest_file = archive.extractfile(manifest_member)
             database_file = archive.extractfile(database_member)
             manifest = json.loads(manifest_file.read().decode("utf-8")) if manifest_file else None
-            database = json.loads(database_file.read().decode("utf-8")) if database_file else None
+            if database_name == "database.json":
+                database = json.loads(database_file.read().decode("utf-8")) if database_file else None
+            else:
+                temporary = tempfile.NamedTemporaryFile(prefix="yunzhou-restore-", suffix=".dump", dir=settings.backup_root, delete=False)
+                with temporary:
+                    shutil.copyfileobj(database_file, temporary)
+                database = Path(temporary.name)
     except (tarfile.TarError, KeyError, UnicodeDecodeError, json.JSONDecodeError) as exc:
-        raise HTTPException(400, "备份文件无效：需要包含 database.json 和 manifest.json") from exc
-    if not isinstance(manifest, dict) or not isinstance(database, dict):
+        raise HTTPException(400, "备份文件无效：需要包含平台数据库和 manifest.json") from exc
+    if not isinstance(manifest, dict) or not isinstance(database, (dict, Path)):
         raise HTTPException(400, "备份文件内容不正确")
-    if manifest.get("database") != "database.json":
-        raise HTTPException(400, "备份格式不受支持")
     return manifest, database
+
+
+def _restore_postgres_dump(db: Session, dump_file: Path) -> None:
+    for table in reversed(list(Base.metadata.sorted_tables)):
+        db.execute(table.delete())
+    db.commit()
+    args, environment = _postgres_args()
+    _run_postgres_tool([
+        "pg_restore", "--data-only", "--no-owner", "--no-privileges", *args, str(dump_file),
+    ], environment)
 
 
 def _restore_value(column, value):
@@ -197,7 +226,7 @@ def _restore_value(column, value):
     return value
 
 
-def _restore_database(db: Session, payload: dict) -> None:
+def _restore_database(db: Session, payload: dict) -> list[str]:
     tables = list(Base.metadata.sorted_tables)
     expected = {table.name for table in tables}
     unknown = set(payload) - expected
@@ -217,9 +246,12 @@ def _restore_database(db: Session, payload: dict) -> None:
             if len(normalized) != len(rows):
                 raise HTTPException(400, f"备份中的 {table.name} 包含无效记录")
             db.execute(table.insert(), normalized)
+    return _mark_restored_runtime(db)
+
+
+def _mark_restored_runtime(db: Session) -> list[str]:
+    """Stop only stale records, then let the async probe restore real ones."""
     # A queued pipeline cannot safely resume after restoring a database.
-    # Completed releases, however, are checked against the real node: a
-    # restore on the original platform can legitimately remain running.
     for deployment in db.scalars(select(Deployment).where(
         Deployment.status.in_([DeployStatus.queued, DeployStatus.running])
     )).all():
@@ -229,18 +261,33 @@ def _restore_database(db: Session, payload: dict) -> None:
         Deployment.status == DeployStatus.success
     ).order_by(Deployment.project_id, Deployment.created_at.desc())).all()
     seen_projects: set[str] = set()
+    reconcile_ids: list[str] = []
     for deployment in deployments:
         if deployment.project_id in seen_projects:
             continue
         seen_projects.add(deployment.project_id)
-        try:
-            live = runtime_snapshot(deployment, db, force=True)
-            if live.get("application_runtime"):
-                continue
-        except Exception:
-            pass
         deployment.status = DeployStatus.stopped
-        deployment.error = "平台从备份恢复，未在节点上核验到运行中的应用。"
+        deployment.error = "平台从备份恢复，正在核验节点实际运行状态。"
+        reconcile_ids.append(deployment.id)
+    return reconcile_ids
+
+
+def _reconcile_restored_runtime(deployment_ids: list[str]) -> None:
+    """Bring only genuinely live applications back to the running display."""
+    with SessionLocal() as db:
+        for deployment_id in deployment_ids:
+            deployment = db.get(Deployment, deployment_id)
+            if not deployment:
+                continue
+            try:
+                if runtime_snapshot(deployment, db, force=True).get("application_runtime"):
+                    deployment.status = DeployStatus.success
+                    deployment.error = None
+                else:
+                    deployment.error = "平台从备份恢复，节点上未发现运行中的应用。"
+            except Exception:
+                deployment.error = "平台从备份恢复，暂时无法连接原节点核验应用状态。"
+        db.commit()
 
 
 @router.post("/api/settings/backups/restore")
@@ -264,9 +311,20 @@ def restore_backup(
         # Keep a recoverable checkpoint before any destructive database work.
         perform_backup(db, user)
         db.rollback()
-        _restore_database(db, payload)
+        if isinstance(payload, Path):
+            _restore_postgres_dump(db, payload)
+            db.expire_all()
+            reconcile_ids = _mark_restored_runtime(db)
+        else:
+            reconcile_ids = _restore_database(db, payload)
         audit(db, db.get(User, user.id), "restore_backup", "system", detail=str(manifest.get("created_at") or ""))
         db.commit()
+        threading.Thread(
+            target=_reconcile_restored_runtime,
+            args=(reconcile_ids,),
+            daemon=True,
+            name="backup-runtime-reconcile",
+        ).start()
         return {
             "ok": True,
             "message": "平台数据已恢复。项目不会自动启动，节点状态将在重新连接后核验。",
@@ -278,6 +336,8 @@ def restore_backup(
         db.rollback()
         raise HTTPException(502, f"恢复失败，当前数据未被替换：{exc}") from exc
     finally:
+        if 'payload' in locals() and isinstance(payload, Path):
+            payload.unlink(missing_ok=True)
         _restore_lock.release()
 
 

@@ -60,6 +60,7 @@ import { clientUploadId } from "./components/utils/ids";
 import Modal from "./components/Modal";
 import { Badge, Empty, Field, PortInput, Toast, statusText } from "./components/Primitives";
 import ProjectDeleteDialog from "./components/ProjectDeleteDialog";
+import ProjectCardActions from "./components/ProjectCardActions";
 import QuickReleaseDialog from "./components/QuickReleaseDialog";
 import ProjectSourceManager from "./components/ProjectSourceManager";
 import ProjectRuntime from "./components/runtime/ProjectRuntime";
@@ -1956,22 +1957,16 @@ function Projects({ me }) {
                     </small>
                   )}
                 </span>
-                <div className="project-card-actions">
-                  {state.secondaryAction && (
-                    <button className="ghost compact danger-text" onClick={(event) => { event.stopPropagation(); setSelected(x); }}>
-                      {state.secondaryAction}
-                    </button>
-                  )}
-                  {me.role !== "viewer" && state.deployment && (
-                    <button className="ghost compact update-version-button" onClick={(event) => openQuickRelease(x, state, event)}>
-                      <RefreshCw className={state.secondaryKind === "working" ? "spin" : ""} />
-                      {state.secondaryKind === "working" ? "进度" : "更新"}
-                    </button>
-                  )}
-                  <button className={state.kind === "online" ? "primary compact" : "ghost compact"} disabled={state.label === "启动中"} onClick={openPrimary}>
-                    {state.action}
-                  </button>
-                </div>
+                <ProjectCardActions
+                  secondaryAction={state.secondaryAction}
+                  onSecondary={(event) => { event.stopPropagation(); setSelected(x); }}
+                  canUpdate={me.role !== "viewer" && !!state.deployment}
+                  updateLoading={state.secondaryKind === "working"}
+                  onUpdate={(event) => openQuickRelease(x, state, event)}
+                  primary={{ kind: state.kind, label: state.action }}
+                  primaryDisabled={state.label === "启动中"}
+                  onPrimary={openPrimary}
+                />
               </div>
             </article>
             );
@@ -7273,6 +7268,20 @@ function BackupSettings({ notify }) {
       setRestoreFile(file);
     }
   };
+  const restoreStored = async (item) => {
+    try {
+      const response = await fetch(
+        `/api/settings/backups/${encodeURIComponent(item.name)}/download`,
+        { headers: { Authorization: `Bearer ${token()}` } },
+      );
+      if (!response.ok) throw new Error("读取备份文件失败");
+      const blob = await response.blob();
+      setRestoreConfirm("");
+      setRestoreFile(new File([blob], item.name, { type: "application/gzip" }));
+    } catch (e) {
+      notify(e.message, "error");
+    }
+  };
   const restore = async () => {
     if (restoreConfirm !== "恢复平台") return;
     setRestoring(true);
@@ -7307,10 +7316,6 @@ function BackupSettings({ notify }) {
         <button className="primary" disabled={busy} onClick={create}>
           {busy ? <LoaderCircle className="spin" /> : <FileArchive />}
           {busy ? "AI 正在分析并备份..." : "立即创建备份"}
-        </button>
-        <input ref={restoreInput} type="file" accept=".tar.gz,application/gzip" hidden onChange={selectRestoreFile} />
-        <button className="ghost" disabled={busy || restoring} onClick={() => restoreInput.current?.click()}>
-          <Upload />恢复备份
         </button>
       </div>
       <div className="backup-settings-grid">
@@ -7407,12 +7412,16 @@ function BackupSettings({ notify }) {
           </p>
         </div>
       </div>
+      <input ref={restoreInput} type="file" accept=".tar.gz,application/gzip" hidden onChange={selectRestoreFile} />
       {!data ? (
         <div className="center">
           <LoaderCircle className="spin" />
         </div>
       ) : data.items.length ? (
         <div className="panel">
+          <div className="backup-list-head">
+            <b>已有备份</b>
+          </div>
           <div className="table-wrap">
             <table>
               <thead>
@@ -7438,6 +7447,9 @@ function BackupSettings({ notify }) {
                           <FileArchive />
                           下载
                         </button>
+                        <button className="ghost" onClick={() => restoreStored(x)}>
+                          <Upload />恢复
+                        </button>
                         <button
                           className="danger-button"
                           onClick={() => setDeleting(x)}
@@ -7452,15 +7464,20 @@ function BackupSettings({ notify }) {
               </tbody>
             </table>
           </div>
+          <div className="backup-import-row">
+            <div><b>从本地恢复</b><span>上传其他平台下载的备份包</span></div>
+            <button className="ghost" disabled={busy || restoring} onClick={() => restoreInput.current?.click()}><Upload />选择备份文件</button>
+          </div>
         </div>
       ) : (
         <Empty
           icon={FileArchive}
           text="还没有备份"
           action={
-            <button className="primary" onClick={create}>
-              创建第一份备份
-            </button>
+            <div className="record-actions">
+              <button className="primary" onClick={create}>创建第一份备份</button>
+              <button className="ghost" onClick={() => restoreInput.current?.click()}><Upload />从本地文件恢复</button>
+            </div>
           }
         />
       )}{" "}

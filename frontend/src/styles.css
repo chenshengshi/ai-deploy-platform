@@ -647,8 +647,9 @@ tbody tr:last-child td {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+  flex-wrap: wrap;
 }
-.project-lifecycle { display: inline-flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 650; }
+.project-lifecycle { display: inline-flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 650; min-width: max-content; white-space: nowrap; }
 .project-lifecycle i { width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
 .project-lifecycle svg { width: 15px; height: 15px; }
 .project-lifecycle.online { color: #15966d; }
@@ -658,7 +659,10 @@ tbody tr:last-child td {
 .project-deploying-badge { display: inline-flex; align-items: center; gap: 4px; margin-left: 3px; padding: 3px 7px; border-radius: 999px; color: #5e56dc; background: #efeeff; font-size: 10px; font-weight: 600; white-space: nowrap; }
 .project-deploying-badge svg { width: 11px; height: 11px; }
 .project-deploying-badge.error { color: #dc3f4f; background: #fff0f1; }
-.project-card-actions { display: flex; align-items: center; gap: 7px; }
+.project-card-actions { display: flex; align-items: center; gap: 7px; margin-left: auto; flex: 0 0 auto; white-space: nowrap; }
+.project-card-actions button { white-space: nowrap; }
+.backup-list-head{display:flex;align-items:center;justify-content:space-between;padding:13px 16px 8px;color:#1f2a44}.backup-list-head b{font-size:14px}.backup-list-head .compact{min-height:32px;font-size:11px}
+.backup-import-row{display:flex;align-items:center;justify-content:space-between;gap:14px;margin:0 16px;padding:14px 0;border-top:1px solid #edf0f5}.backup-import-row>div{display:grid;gap:3px}.backup-import-row b{font-size:13px;color:#26334d}.backup-import-row span{font-size:11px;color:#8792a5}.backup-import-row button{white-space:nowrap}
 .update-version-button { color: #5d55d8; border-color: #dedbff; background: #fafaff; }
 .update-version-button svg { width: 14px; height: 14px; }
 .project-page-drop-overlay { position: fixed; z-index: 90; inset: 0; display: grid; place-content: center; justify-items: center; gap: 9px; background: rgba(37, 35, 74, .46); color: #fff; backdrop-filter: blur(2px); pointer-events: none; }
