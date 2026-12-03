@@ -1737,6 +1737,7 @@ function Projects({ me }) {
     [showCredential, setShowCredential] = useState(false),
     [selected, setSelected] = useState(null),
     [selectedDetailTab, setSelectedDetailTab] = useState("settings"),
+    [selectedDetailFocus, setSelectedDetailFocus] = useState(""),
     [selectedDeployment, setSelectedDeployment] = useState(null),
     [quickRelease, setQuickRelease] = useState(null),
     [droppedFiles, setDroppedFiles] = useState([]),
@@ -1966,6 +1967,7 @@ function Projects({ me }) {
                     // those directly instead of making users find the record.
                     if (state.secondaryScope === "source") {
                       setSelectedDetailTab("settings");
+                      setSelectedDetailFocus("source-failure");
                       setSelected(x);
                     } else if (state.secondaryDeployment || state.deployment) {
                       setSelectedDeployment(state.secondaryDeployment || state.deployment);
@@ -2025,6 +2027,7 @@ function Projects({ me }) {
         <ProjectDetail
           project={selected}
           initialTab={selectedDetailTab}
+          initialFocus={selectedDetailFocus}
           canEdit={me.role !== "viewer"}
           notify={notify}
           refreshRevision={detailRevision}
@@ -2047,7 +2050,7 @@ function Projects({ me }) {
           onOpenDeployment={(deployment) => {
             setSelectedDeployment(deployment);
           }}
-          onClose={() => { setSelected(null); setSelectedDetailTab("settings"); }}
+          onClose={() => { setSelected(null); setSelectedDetailTab("settings"); setSelectedDetailFocus(""); }}
         />
       )}{" "}
       {selectedDeployment && (
@@ -2742,6 +2745,7 @@ function CredentialModal({ onClose, onSaved }) {
 function ProjectDetail({
   project,
   initialTab = "settings",
+  initialFocus = "",
   canEdit,
   onUpdated,
   onDeploymentCreated,
@@ -2809,6 +2813,14 @@ function ProjectDetail({
     : releaseStrategy;
   const runtimePendingRef = useRef(false);
   const integrationPendingRef = useRef(false);
+  const deploySectionRef = useRef(null);
+  useEffect(() => {
+    if (initialFocus !== "source-failure") return undefined;
+    const frame = requestAnimationFrame(() => {
+      deploySectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [initialFocus]);
   const envValues = useMemo(() => Object.fromEntries(
     envText.split(/\r?\n/).filter((line) => line.trim() && !line.trim().startsWith("#") && line.includes("="))
       .map((line) => { const index = line.indexOf("="); return [line.slice(0, index).trim(), line.slice(index + 1)]; }),
@@ -3690,7 +3702,7 @@ function ProjectDetail({
             </div>
           )}
           <hr />
-          <div className="deploy-project-section">
+          <div className="deploy-project-section" ref={deploySectionRef}>
             <div>
               <b>发布新版本</b>
               <span>{sourceIsBusy
