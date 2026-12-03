@@ -605,9 +605,11 @@ tbody tr:last-child td {
 .project-title h3 {
   margin: 0 0 3px;
   font-size: 15px;
+  line-height: 1.35;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 .project-subtitle {
   display: flex;
