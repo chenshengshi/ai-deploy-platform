@@ -680,9 +680,12 @@ tbody tr:last-child td {
 .project-lifecycle.stopped { color: #708096; }
 .project-lifecycle.ready, .project-lifecycle.working { color: #655df0; }
 .project-lifecycle.error { color: #d84552; }
-.project-deploying-badge { display: inline-flex; align-items: center; gap: 4px; margin-left: 3px; padding: 3px 7px; border-radius: 999px; color: #5e56dc; background: #efeeff; font-size: 10px; font-weight: 600; white-space: nowrap; }
+.project-deploying-badge { display: inline-flex; align-items: center; gap: 4px; margin-left: 3px; padding: 3px 7px; border: 0; border-radius: 999px; color: #5e56dc; background: #efeeff; font: inherit; font-size: 10px; font-weight: 600; line-height: 1.35; white-space: nowrap; }
 .project-deploying-badge svg { width: 11px; height: 11px; }
 .project-deploying-badge.error { color: #dc3f4f; background: #fff0f1; }
+.project-deploying-badge.is-action { cursor: pointer; }
+.project-deploying-badge.is-action:hover { background: #ffe2e5; }
+.project-deploying-badge.is-action:focus-visible { outline: 2px solid #f3a1aa; outline-offset: 2px; }
 .project-card-actions { display: flex; align-items: center; gap: 7px; margin-left: auto; flex: 0 0 auto; white-space: nowrap; }
 .project-card-actions button { white-space: nowrap; }
 .backup-list-head{display:flex;align-items:center;justify-content:space-between;padding:13px 16px 8px;color:#1f2a44}.backup-list-head b{font-size:14px}.backup-list-head .compact{min-height:32px;font-size:11px}

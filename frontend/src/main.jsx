@@ -1907,6 +1907,21 @@ function Projects({ me }) {
         <div className="grid">
           {visibleProjects.map(({ project: x, state }) => {
             const facts = projectAnalysisFacts(x);
+            const openSecondary = (event) => {
+              event.stopPropagation();
+              // A failed release already has complete stage logs; open those
+              // directly instead of making users find the record.
+              if (state.secondaryScope === "source") {
+                setSelectedDetailTab("settings");
+                setSelectedDetailFocus("source-failure");
+                setSelected(x);
+              } else if (state.secondaryDeployment || state.deployment) {
+                setSelectedDeployment(state.secondaryDeployment || state.deployment);
+              } else {
+                setSelectedDetailTab("settings");
+                setSelected(x);
+              }
+            };
             const openPrimary = async (event) => {
               event.stopPropagation();
               if (state.kind === "online" && state.deployment?.access_url) {
@@ -1973,29 +1988,18 @@ function Projects({ me }) {
                   {state.kind === "working" ? <LoaderCircle className="spin" /> : <i />}
                   {state.label}
                   {state.secondaryLabel && (
-                    <small className={`project-deploying-badge ${state.secondaryKind || "working"}`}>
+                    <button
+                      type="button"
+                      className={`project-deploying-badge ${state.secondaryKind || "working"} ${state.secondaryAction ? "is-action" : ""}`}
+                      onClick={state.secondaryAction ? openSecondary : undefined}
+                      title={state.secondaryAction || undefined}
+                    >
                       {state.secondaryKind === "error" ? <CircleAlert /> : <LoaderCircle className="spin" />}
                       {state.secondaryLabel}
-                    </small>
+                    </button>
                   )}
                 </span>
                 <ProjectCardActions
-                  secondaryAction={state.secondaryAction}
-                  onSecondary={(event) => {
-                    event.stopPropagation();
-                    // A failed release already has complete stage logs; open
-                    // those directly instead of making users find the record.
-                    if (state.secondaryScope === "source") {
-                      setSelectedDetailTab("settings");
-                      setSelectedDetailFocus("source-failure");
-                      setSelected(x);
-                    } else if (state.secondaryDeployment || state.deployment) {
-                      setSelectedDeployment(state.secondaryDeployment || state.deployment);
-                    } else {
-                      setSelectedDetailTab("settings");
-                      setSelected(x);
-                    }
-                  }}
                   canUpdate={me.role !== "viewer" && ["online", "stopped"].includes(state.kind) && !!state.deployment}
                   updateLoading={state.secondaryKind === "working"}
                   onUpdate={(event) => openQuickRelease(x, state, event)}
