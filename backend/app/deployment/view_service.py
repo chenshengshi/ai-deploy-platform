@@ -323,8 +323,11 @@ def deployment_view(
             else:
                 progress = 58
             current_step = "正在封装运行镜像"
-        elif log_text.rfind("[数据服务检查]") > log_text.rfind("[启动] 使用平台构建镜像"):
-            progress, current_step = 72, "正在检查数据服务"
+        # Data-resource readiness is a sub-step of service startup.  It must
+        # never replace the later verification stage (90%), nor make the UI
+        # move backwards from the explicit startup boundary (75%).
+        elif verify_stage_position < 0 and log_text.rfind("[数据服务检查]") > log_text.rfind("[启动] 使用平台构建镜像"):
+            progress, current_step = 78, "正在检查数据服务"
         elif progress == 10 and any(word in lower for word in ("load build definition", "building", "docker:default", "transferring context")):
             progress, current_step = 45, "正在构建镜像并安装依赖"
         elif progress == 10 and any(word in lower for word in ("pulling", "pull complete", "downloading")):
