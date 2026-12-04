@@ -21,16 +21,29 @@ from ..ssh import SSHNode
 router = APIRouter()
 
 @router.get("/api/deployments/{item_id}/delete-preview")
-def deployment_delete_preview(item_id: str, db: Session = Depends(get_db), _: User = Depends(current_user)):
+def deployment_delete_preview(item_id: str, include_ai: bool = True, db: Session = Depends(get_db), _: User = Depends(current_user)):
     item = db.get(Deployment, item_id)
     if not item:
         raise HTTPException(404, "部署记录不存在")
     project, node = db.get(Project, item.project_id), db.get(Node, item.node_id)
-    if not project or not node:
-        raise HTTPException(409, "项目或部署服务器已不存在，无法核实资源")
     resources = {"containers": [], "images": [], "directories": [], "gateway_files": [], "records": []}
     warnings = []
     local_cleanup_available = False
+    if not project or not node:
+        local_cleanup_available = True
+        missing = "项目" if not project else "部署服务器"
+        warnings.append(f"{missing}已不存在，无法核实远端资源；本次只能删除本地恢复记录与日志。")
+        resources["records"].append({"name": f"发布记录、流水线日志 · {item.release or item.id[:8]}"})
+        inventory = {
+            "project": project.name if project else item.project_id,
+            "release": item.release,
+            "node": node.name if node else item.node_id,
+            "resources": resources,
+            "counts": {key: len(value) for key, value in resources.items()},
+            "preserved": ["原服务器资源与业务数据", "项目配置与上传源码", "其他发布版本"],
+        }
+        analysis = analyze_delete_scope(db, inventory, use_ai=False)
+        return {**inventory, "warnings": warnings, "local_cleanup_available": True, "ai": analysis, "ai_summary": analysis["summary"]}
     release_dirs = list(dict.fromkeys([
         f"{node.work_dir.rstrip('/')}/{project_directory(project)}/{item.release}",
         f"{node.work_dir.rstrip('/')}/{project.slug}/{item.release}",
@@ -134,7 +147,7 @@ def deployment_delete_preview(item_id: str, db: Session = Depends(get_db), _: Us
         "counts": {key: len(value) for key, value in resources.items()},
         "preserved": ["数据库、Redis 等持久化数据", "项目配置与上传源码", "其他发布版本"],
     }
-    analysis = analyze_delete_scope(db, inventory)
+    analysis = analyze_delete_scope(db, inventory, use_ai=include_ai)
     return {**inventory, "warnings": warnings, "local_cleanup_available": local_cleanup_available, "ai": analysis, "ai_summary": analysis["summary"]}
 
 

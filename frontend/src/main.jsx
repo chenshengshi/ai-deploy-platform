@@ -199,6 +199,9 @@ function DeleteDeploymentDialog({ item, busy, onConfirm, onClose }) {
                 <b>明确保留：</b>
                 {preview.preserved.join("、")}。
               </div>
+              {preview.ai?.unavailable && (
+                <div className="alert warning">AI 校验暂不可用，已按系统核实的资源清单处理；不影响删除。</div>
+              )}
               {preview.warnings?.map((x, i) => (
                 <div className="alert warning" key={i}>
                   {x}
@@ -242,19 +245,20 @@ function BulkDeleteDeploymentDialog({ data, busy, onConfirm, onClose }) {
   });
   const totals = Object.fromEntries(Object.entries(totalResources).map(([key, values]) => [key, values.size]));
   const failed = analyses.filter((row) => row.error);
+  const localOnlyCount = analyses.filter((row) => row.preview?.local_cleanup_available).length;
   return (
     <Modal title={`批量删除历史记录（${data.targets.length}）`} onClose={onClose} wide>
       <div className="confirm-body">
         <div className="confirm-icon danger"><Trash2 /></div>
         <div>
-          <h4>已完成批量删除预检</h4>
-          <p>当前线上、排队中和部署中的记录已自动排除；删除时核实实际资源，持久化业务数据默认保留。</p>
+          <h4>{data.loading ? "正在核实批量清理范围" : "已完成批量删除预检"}</h4>
+          <p>当前线上、排队中和部署中的记录已自动排除；持久化业务数据默认保留。</p>
         </div>
       </div>
       {data.loading ? (
         <div className="center delete-analysis-loading">
           <LoaderCircle className="spin" />
-          <span>正在并行扫描资源并由 AI 核对...</span>
+          <span>正在核实发布记录和可清理资源...</span>
         </div>
       ) : (
         <>
@@ -270,10 +274,11 @@ function BulkDeleteDeploymentDialog({ data, busy, onConfirm, onClose }) {
               <div key={item.id} className={error ? "has-error" : ""}>
                 <b>{item.release || item.id.slice(0, 8)}</b>
                 <span>{error || preview?.ai_summary || "资源范围已核对"}</span>
-                <em>{preview?.ai?.source === "ai" ? "AI 已分析" : error ? "无法删除" : "资源已核实"}</em>
+                <em>{preview?.local_cleanup_available ? "仅本地清理" : preview?.ai?.source === "ai" ? "AI 已分析" : error ? "无法删除" : "资源已核实"}</em>
               </div>
             ))}
           </div>
+          {localOnlyCount > 0 && <div className="alert info">其中 {localOnlyCount} 条记录的旧节点不可连接或已不存在，将仅删除本平台的恢复记录与日志，不会访问原服务器或删除业务数据。</div>}
           {failed.length > 0 && <div className="alert warning">有 {failed.length} 条记录无法完成删除分析，将不会执行本次批量删除。</div>}
         </>
       )}
@@ -281,7 +286,7 @@ function BulkDeleteDeploymentDialog({ data, busy, onConfirm, onClose }) {
         <button className="ghost" disabled={busy} onClick={onClose}>取消</button>
         <button className="danger-button" disabled={busy || data.loading || failed.length > 0} onClick={onConfirm}>
           {busy && <LoaderCircle className="spin" />}
-          确认清理并删除
+          {localOnlyCount > 0 ? "确认清理并删除（含本地记录）" : "确认清理并删除"}
         </button>
       </div>
     </Modal>
@@ -4461,16 +4466,23 @@ function Deployments() {
     );
     if (!targets.length) return;
     setBulkDialog({ targets, analyses: [], loading: true });
-    // Inspect all selected releases concurrently, then let AI review the
-    // actual server inventory.  This keeps the safety analysis without the
-    // old one-record-at-a-time wait.
-    const analyses = await Promise.all(targets.map(async (item) => {
-      try {
-        return { item, preview: await api(`/deployments/${item.id}/delete-preview`) };
-      } catch (error) {
-        return { item, error: error.message };
+    // The inventory is deterministic, so do not wait for an AI explanation.
+    // Limit SSH checks to four at a time: a large history selection should not
+    // overload a deployment node or make the dialog appear stuck.
+    const results = new Map();
+    let cursor = 0;
+    const inspectNext = async () => {
+      while (cursor < targets.length) {
+        const item = targets[cursor++];
+        try {
+          results.set(item.id, { item, preview: await api(`/deployments/${item.id}/delete-preview?include_ai=false`) });
+        } catch (error) {
+          results.set(item.id, { item, error: error.message });
+        }
       }
-    }));
+    };
+    await Promise.all(Array.from({ length: Math.min(4, targets.length) }, inspectNext));
+    const analyses = targets.map((item) => results.get(item.id));
     setBulkDialog({ targets, analyses, loading: false });
   };
   const bulkDelete = async () => {
@@ -4485,7 +4497,9 @@ function Deployments() {
     await Promise.all(groups.map(async (group) => {
       for (const item of group) {
         try {
-          await api(`/deployments/${item.id}`, { method: "DELETE" });
+          const preview = bulkDialog?.analyses?.find((row) => row.item.id === item.id)?.preview;
+          const localOnly = Boolean(preview?.local_cleanup_available);
+          await api(`/deployments/${item.id}${localOnly ? "?local_only=true" : ""}`, { method: "DELETE" });
           deleted += 1;
         } catch (error) {
           errors.push(`${item.release || item.id.slice(0, 8)}：${error.message}`);

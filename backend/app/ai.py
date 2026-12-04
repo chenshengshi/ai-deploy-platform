@@ -593,7 +593,7 @@ def analyze_backup_scope(db: Session, inventory: dict) -> dict:
         return fallback
 
 
-def analyze_delete_scope(db: Session, inventory: dict) -> dict:
+def analyze_delete_scope(db: Session, inventory: dict, use_ai: bool = True) -> dict:
     """Explain a verified deletion inventory without allowing AI to expand its scope."""
     counts = inventory.get("counts", {})
     fallback = {
@@ -605,7 +605,7 @@ def analyze_delete_scope(db: Session, inventory: dict) -> dict:
         ),
     }
     config = _preferred_ai_config(db)
-    if not config:
+    if not use_ai or not config:
         return fallback
     url = config.base_url.rstrip("/") + "/chat/completions"
     payload = {"model": config.model, "response_format": {"type": "json_object"}, "messages": [
@@ -614,8 +614,10 @@ def analyze_delete_scope(db: Session, inventory: dict) -> dict:
     ]}
     headers = {"Authorization": "Bearer " + (decrypt(config.api_key_encrypted) or "")}
     try:
-        with httpx.Client(proxy=proxy_for(db, url), trust_env=False, timeout=20) as client:
-            response = _post_ai(client, url, headers, payload)
+        # This is explanatory only. Keep it short and never let an unavailable
+        # model delay a deletion decision based on the verified inventory.
+        with httpx.Client(proxy=proxy_for(db, url), trust_env=False, timeout=4) as client:
+            response = _post_ai(client, url, headers, payload, max_attempts=1)
             response.raise_for_status()
         content = response.json()["choices"][0]["message"]["content"].strip()
         if content.startswith("```"):
@@ -623,7 +625,7 @@ def analyze_delete_scope(db: Session, inventory: dict) -> dict:
         result = json.loads(content)
         return {"source": "ai", "model": config.model, "summary": str(result.get("summary") or fallback["summary"])}
     except Exception:
-        return fallback
+        return {**fallback, "unavailable": True}
 
 
 def understand(db: Session, message: str, project_id: str | None, node_id: str | None, ai_config_id: str | None = None, history: list[dict[str, str]] | None = None) -> dict:
