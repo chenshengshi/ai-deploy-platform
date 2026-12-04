@@ -270,13 +270,21 @@ def _restore_database(db: Session, payload: dict) -> list[str]:
 
 def _mark_restored_sources(db: Session) -> None:
     """Invalidate only analysis results whose local source tree is absent."""
+    def has_source_files(path: Path) -> bool:
+        # A restored host can retain empty mount/cache directories.  They are
+        # not source code and must not keep an old analysis result usable.
+        try:
+            return path.is_dir() and any(path.iterdir())
+        except OSError:
+            return False
+
     for project in db.scalars(select(Project)).all():
         candidates = []
         if project.source_path:
             candidates.append(Path(project.source_path))
         if project.source_type == SourceType.git:
             candidates.append(Path(settings.build_data_root) / "builder" / "projects" / project.slug / "source-cache")
-        if any(path.is_dir() for path in candidates):
+        if any(has_source_files(path) for path in candidates):
             continue
         project.source_path = None
         summary = (
