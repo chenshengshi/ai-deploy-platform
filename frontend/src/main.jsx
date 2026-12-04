@@ -1746,6 +1746,7 @@ function Projects({ me }) {
     [selectedDeployment, setSelectedDeployment] = useState(null),
     [quickRelease, setQuickRelease] = useState(null),
     [droppedFiles, setDroppedFiles] = useState([]),
+    [hasPublishNode, setHasPublishNode] = useState(null),
     [pageDropActive, setPageDropActive] = useState(false),
     [detailRevision, setDetailRevision] = useState(0),
     [domainFor, setDomainFor] = useState(null),
@@ -1756,10 +1757,11 @@ function Projects({ me }) {
   const load = () => {
     if (listRefreshPendingRef.current) return Promise.resolve();
     listRefreshPendingRef.current = true;
-    return Promise.all([api("/projects"), api("/deployments")])
-      .then(([projects, records]) => {
+    return Promise.all([api("/projects"), api("/deployments"), api("/nodes")])
+      .then(([projects, records, nodes]) => {
         setItems(projects);
         setDeployments(records);
+        setHasPublishNode(nodes.some((node) => node.enabled));
       })
       .finally(() => { listRefreshPendingRef.current = false; });
   };
@@ -1780,7 +1782,7 @@ function Projects({ me }) {
   }, []);
   useEffect(() => {
     const containsFiles = (event) => [...(event.dataTransfer?.types || [])].includes("Files");
-    const canReceive = () => !show && !quickRelease && !selected && !selectedDeployment;
+    const canReceive = () => hasPublishNode && !show && !quickRelease && !selected && !selectedDeployment;
     const onDragEnter = (event) => {
       if (!canReceive() || !containsFiles(event)) return;
       event.preventDefault();
@@ -1817,7 +1819,7 @@ function Projects({ me }) {
       window.removeEventListener("dragleave", onDragLeave);
       window.removeEventListener("drop", onDrop);
     };
-  }, [show, quickRelease, selected, selectedDeployment]);
+  }, [hasPublishNode, show, quickRelease, selected, selectedDeployment]);
   const hasActiveCardWork = items.some((item) =>
     ["queued", "pulling", "analyzing", "running"].includes(projectSourceState(item).phase),
   ) || deployments.some((item) => ["queued", "running"].includes(item.status));
@@ -1868,13 +1870,19 @@ function Projects({ me }) {
               <KeyRound />
               Git 凭据
             </button>
-            <button className="primary" onClick={() => { setDroppedFiles([]); setShow(true); }}>
+            <button className="primary" disabled={hasPublishNode === false} title={hasPublishNode === false ? "请先添加并启用发布服务器" : undefined} onClick={() => { setDroppedFiles([]); setShow(true); }}>
               <Plus />
               添加项目
             </button>
           </div>
         )}
       </div>
+      {hasPublishNode === false && (
+        <div className="project-node-required">
+          <Server />
+          <div><b>请先添加并启用发布服务器</b><span>项目需要可用节点来拉取源码、分析和部署。</span></div>
+        </div>
+      )}
       {items.length > 0 && (
         <div className="project-filters" aria-label="项目状态筛选">
           {[
@@ -2001,7 +2009,7 @@ function Projects({ me }) {
           text="还没有项目"
           action={
             me.role !== "viewer" && (
-              <button className="primary" onClick={() => { setDroppedFiles([]); setShow(true); }}>
+              <button className="primary" disabled={hasPublishNode === false} title={hasPublishNode === false ? "请先添加并启用发布服务器" : undefined} onClick={() => { setDroppedFiles([]); setShow(true); }}>
                 <Plus />
                 添加第一个项目
               </button>
