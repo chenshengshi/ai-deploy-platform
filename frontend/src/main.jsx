@@ -2041,7 +2041,14 @@ function Projects({ me }) {
           onQueued={load}
           onProjectRefresh={(current, currentDeployments) => {
             setItems((existing) => existing.map((item) => item.id === current.id ? current : item));
-            if (Array.isArray(currentDeployments)) setDeployments(currentDeployments);
+            // The update dialog only fetches this project's releases. Merge
+            // that slice back into the global list instead of replacing it,
+            // otherwise every other card loses its runtime state and falls
+            // back to the misleading "分析完成" source label.
+            if (Array.isArray(currentDeployments)) setDeployments((existing) => [
+              ...currentDeployments,
+              ...existing.filter((item) => item.project_id !== current.id),
+            ]);
           }}
           initialTracking={quickRelease.active}
         />
