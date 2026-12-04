@@ -15,7 +15,18 @@ from .auth import current_user, require
 from .config import decrypt, encrypt
 from .database import get_db
 from .deployer import platform_gateway_node
-from .models import Deployment, DeploymentSettings, DeployStatus, Node, OpenApiDeploymentJob, Project, Role, User
+from .models import (
+    Deployment,
+    DeploymentPortReservation,
+    DeploymentSettings,
+    DeployStatus,
+    Node,
+    OpenApiDeploymentJob,
+    Project,
+    ProjectReplica,
+    Role,
+    User,
+)
 from .proxy import get_proxy_config, proxy_with_auth, redact_proxy
 from .deployment.settings import get_deployment_settings
 from .schemas import NodeIn, NodeOut, NodeTest, NodeUpdate
@@ -329,14 +340,26 @@ def delete_node(item_id: str, db: Session = Depends(get_db), user: User = Depend
         raise HTTPException(409, "该节点仍有运行中的项目，请先停止后再删除：" + "、".join(names[:8]))
     stopped_records = db.scalars(select(Deployment).where(Deployment.node_id == item.id)).all()
     open_api_job_count = db.scalar(select(func.count()).select_from(OpenApiDeploymentJob).where(OpenApiDeploymentJob.node_id == item.id)) or 0
+    replica_count = db.scalar(select(func.count()).select_from(ProjectReplica).where(ProjectReplica.node_id == item.id)) or 0
+    reservation_count = db.scalar(select(func.count()).select_from(DeploymentPortReservation).where(DeploymentPortReservation.node_id == item.id)) or 0
     # Delete through SQL, rather than deleting ORM objects one by one.  Node has
     # a bidirectional Deployment relationship, and SQLAlchemy otherwise tries to
     # null ``deployments.node_id`` while removing the node (that column is NOT
-    # NULL).  Database cascades clean the deployment-owned rows safely.
+    # NULL).  Older databases may not have the newer foreign-key cascades, so
+    # clear every deployment-owned runtime record explicitly before the node.
     db.execute(delete(OpenApiDeploymentJob).where(OpenApiDeploymentJob.node_id == item.id))
+    db.execute(delete(ProjectReplica).where(ProjectReplica.node_id == item.id))
+    db.execute(delete(DeploymentPortReservation).where(DeploymentPortReservation.node_id == item.id))
     db.execute(delete(Deployment).where(Deployment.node_id == item.id))
     db.execute(delete(Node).where(Node.id == item.id))
-    audit(db, user, "delete_node", "node", item_id, f"已清理 {len(stopped_records)} 条已停止发布记录、{open_api_job_count} 条开放接口任务记录")
+    audit(
+        db,
+        user,
+        "delete_node",
+        "node",
+        item_id,
+        f"已清理 {len(stopped_records)} 条已停止发布记录、{replica_count} 个应用实例、{reservation_count} 个端口占用、{open_api_job_count} 条开放接口任务记录",
+    )
     db.commit()
     return {"ok": True}
 

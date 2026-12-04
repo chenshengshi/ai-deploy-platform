@@ -7229,7 +7229,7 @@ function BackupSettings({ notify }) {
     [saving, setSaving] = useState(false),
     [deleting, setDeleting] = useState(null),
     [restoreFile, setRestoreFile] = useState(null),
-    [restoreConfirm, setRestoreConfirm] = useState(""),
+    [restoreAcknowledged, setRestoreAcknowledged] = useState(false),
     [restoring, setRestoring] = useState(false),
     [schedule, setSchedule] = useState({
       enabled: false,
@@ -7312,7 +7312,7 @@ function BackupSettings({ notify }) {
     const file = event.target.files?.[0];
     event.target.value = "";
     if (file) {
-      setRestoreConfirm("");
+      setRestoreAcknowledged(false);
       setRestoreFile(file);
     }
   };
@@ -7324,19 +7324,21 @@ function BackupSettings({ notify }) {
       );
       if (!response.ok) throw new Error("读取备份文件失败");
       const blob = await response.blob();
-      setRestoreConfirm("");
+      setRestoreAcknowledged(false);
       setRestoreFile(new File([blob], item.name, { type: "application/gzip" }));
     } catch (e) {
       notify(e.message, "error");
     }
   };
   const restore = async () => {
-    if (restoreConfirm !== "恢复平台") return;
+    if (!restoreAcknowledged) return;
     setRestoring(true);
     try {
       const form = new FormData();
       form.append("archive", restoreFile);
-      form.append("confirmation", restoreConfirm);
+      // The API keeps its explicit confirmation contract. The acknowledgement
+      // below is the deliberate user action, so users do not need to copy text.
+      form.append("confirmation", "恢复平台");
       const result = await api("/settings/backups/restore", { method: "POST", body: form });
       setRestoreFile(null);
       notify(result.message || "平台数据已恢复，请重新登录", "success", 7000);
@@ -7540,18 +7542,36 @@ function BackupSettings({ notify }) {
         />
       )}
       {restoreFile && (
-        <Modal title="恢复平台备份" onClose={() => !restoring && setRestoreFile(null)}>
-          <div className="modal-body">
-            <div className="alert warning">
-              将以“{restoreFile.name}”覆盖当前平台的用户、项目、节点、配置与发布记录。系统会先自动创建当前备份；不会额外启动项目，原本运行的容器会保留并按真实状态核验。
+        <Modal className="backup-restore-modal" title="恢复平台备份" onClose={() => !restoring && setRestoreFile(null)}>
+          <div className="backup-restore-body">
+            <div className="confirm-body backup-restore-summary">
+              <div className="confirm-icon danger"><CircleAlert /></div>
+              <div>
+                <h4>确认恢复此备份？</h4>
+                <p title={restoreFile.name}>{restoreFile.name}</p>
+              </div>
             </div>
-            <Field label="输入“恢复平台”确认">
-              <input autoFocus value={restoreConfirm} onChange={(event) => setRestoreConfirm(event.target.value)} placeholder="恢复平台" />
-            </Field>
+            <div className="backup-restore-impact">
+              <span>将恢复</span><b>用户、项目、节点、配置与发布记录</b>
+              <span>恢复前</span><b>自动创建当前平台备份</b>
+              <span>运行服务</span><b>不会额外启动，按真实状态核验</b>
+            </div>
+            <label className="backup-restore-ack">
+              <input
+                type="checkbox"
+                checked={restoreAcknowledged}
+                disabled={restoring}
+                onChange={(event) => setRestoreAcknowledged(event.target.checked)}
+              />
+              <span>
+                <b>我已了解当前平台记录会被此备份覆盖</b>
+                <small>恢复完成后将退出登录，请使用原环境的 ENCRYPTION_KEY。</small>
+              </span>
+            </label>
           </div>
           <div className="modal-actions">
             <button className="ghost" disabled={restoring} onClick={() => setRestoreFile(null)}>取消</button>
-            <button className="danger-button" disabled={restoring || restoreConfirm !== "恢复平台"} onClick={restore}>
+            <button className="danger-button" disabled={restoring || !restoreAcknowledged} onClick={restore}>
               {restoring && <LoaderCircle className="spin" />}确认恢复并重新登录
             </button>
           </div>

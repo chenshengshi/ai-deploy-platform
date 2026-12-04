@@ -2772,6 +2772,70 @@ tbody tr:last-child td {
 .user-delete-confirm .modal-actions { padding-top: 13px; }
 .user-delete-confirm .danger-button { display: inline-flex; align-items: center; gap: 7px; }
 .user-delete-confirm .danger-button svg { width: 16px; height: 16px; }
+.modal.backup-restore-modal {
+  width: min(560px, calc(100vw - 32px));
+  max-width: 560px;
+}
+.backup-restore-body {
+  display: grid;
+  gap: 14px;
+  padding: 22px 24px 24px;
+}
+.backup-restore-summary {
+  padding: 0;
+  align-items: flex-start;
+}
+.backup-restore-summary p {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.backup-restore-impact {
+  display: grid;
+  grid-template-columns: 72px minmax(0, 1fr);
+  gap: 7px 12px;
+  padding: 14px 15px;
+  border: 1px solid #f0dfe1;
+  border-radius: 11px;
+  background: #fffafa;
+}
+.backup-restore-impact span {
+  color: #9b6267;
+  font-size: 11px;
+}
+.backup-restore-impact b {
+  color: #452f32;
+  font-size: 12px;
+  line-height: 1.45;
+}
+.backup-restore-ack {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 13px 14px;
+  border: 1px solid #e1e5ee;
+  border-radius: 11px;
+  background: #fbfcff;
+  cursor: pointer;
+}
+.backup-restore-ack:has(input:checked) {
+  border-color: #c9c5ff;
+  background: #f7f6ff;
+}
+.backup-restore-ack input {
+  width: 16px;
+  height: 16px;
+  margin: 2px 0 0;
+  accent-color: var(--primary);
+}
+.backup-restore-ack span { display: grid; gap: 3px; }
+.backup-restore-ack b { font-size: 12px; color: #26324a; }
+.backup-restore-ack small { font-size: 11px; line-height: 1.45; color: #718096; }
+.backup-restore-modal .modal-actions { padding: 14px 24px 18px; }
+@media (max-width: 600px) {
+  .backup-restore-body { padding: 18px; }
+  .backup-restore-modal .modal-actions { padding: 12px 18px 16px; }
+}
 .audit-user { display: table-cell; }
 .audit-user b,
 .audit-user small { display: block; }
