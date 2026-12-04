@@ -34,7 +34,7 @@ AI 不直接执行任意 Shell 命令。它只能选择平台预定义的动作�
 
 ```bash
 cp .env.example .env
-./deploy-classic.sh
+docker compose up -d --build
 ```
 
 访问 `http://服务器IP:7080`。首次启动使用 `.env` 中的管理员账号登录。
@@ -43,10 +43,14 @@ cp .env.example .env
 初始管理员密码和平台入口端口；其余参数在“系统设置”中管理。正式使用前请修改
 `ADMIN_PASSWORD`、`APP_SECRET` 和 `ENCRYPTION_KEY`。
 
+默认把 PostgreSQL、镜像仓库、备份等数据保存在项目目录的 `./data`。在 CentOS 7 /
+Linux 3.10 等旧内核主机上，Compose 已对 PostgreSQL 和网关自动关闭旧版 Docker 的
+seccomp 限制；不需要开启 `privileged`，也不需要手动调整数据库目录权限。
+
 仓库内置经过真实部署验证、脱敏并人工整理后的 AI 部署经验。新数据库首次启动时会自动导入这些经验，但不会包含
 现网项目、发布记录、聊天、用户、节点、业务密码、证书或密钥。数据库表结构由平台
 启动时自动创建，无需初始化 SQL，也无需复制现网 PostgreSQL 数据目录。内置数据库
-默认库名、用户和密码均为 `aideploy`，只在 Compose 内部网络访问，默认不开放宿主机端口。
+默认库名、用户和密码均为 `aideploy`，只在 Compose 内部网络访问，默认不开放宿主机端口。API 和后台任务固定连接 Compose 内部的 `db` 服务，不会继承旧环境中的外部数据库地址。
 
 ## 支持的项目
 

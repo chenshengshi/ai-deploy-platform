@@ -12,6 +12,10 @@ services:
   db:
     image: postgres:16-alpine
     restart: always
+    # CentOS 7 / Linux 3.10 hosts can reject PostgreSQL 16 startup writes
+    # through Docker's legacy seccomp profile. This is not privileged mode.
+    security_opt:
+      - seccomp=unconfined
     environment:
       POSTGRES_DB: aideploy
       POSTGRES_USER: aideploy
@@ -30,6 +34,9 @@ services:
       context: ./backend
     restart: always
     env_file: .env
+    environment:
+      # Do not inherit a stale DATABASE_URL from the shell or a copied .env.
+      DATABASE_URL: postgresql+psycopg://aideploy:aideploy@db:5432/aideploy
     depends_on:
       db:
         condition: service_healthy
@@ -57,6 +64,8 @@ services:
     healthcheck:
       disable: true
     env_file: .env
+    environment:
+      DATABASE_URL: postgresql+psycopg://aideploy:aideploy@db:5432/aideploy
     depends_on:
       db:
         condition: service_healthy
@@ -72,6 +81,12 @@ services:
     build:
       context: ./frontend
     restart: always
+    # The frontend is also Nginx; retain the Linux 3.10 compatibility used by
+    # the platform gateway without granting privileged host access.
+    security_opt:
+      - seccomp=unconfined
+    tmpfs:
+      - /run
     depends_on:
       api:
         condition: service_healthy
@@ -80,12 +95,19 @@ services:
 
   gateway:
     image: nginx:1.30.6-alpine
-    container_name: yunzhou-platform-gateway
     restart: always
     network_mode: host
+    # Same legacy Docker seccomp incompatibility can prevent Nginx from
+    # creating its transient PID file on Linux 3.10 hosts.
+    security_opt:
+      - seccomp=unconfined
     volumes:
       - ./data/gateway/conf.d:/etc/nginx/conf.d:ro
       - ./data/gateway/certs:/etc/nginx/certs:ro
+    # Nginx only uses /run for its transient pid. A tmpfs keeps hardened
+    # Docker hosts from rejecting writes to the image's /run directory.
+    tmpfs:
+      - /run
     healthcheck:
       test: ["CMD", "nginx", "-t"]
       interval: 15s
