@@ -125,9 +125,13 @@ def queue_project_quick_release(
     # A version update is not migration. Always reuse the server that first
     # proved this project deployable, so existing managed data remains in
     # place and no accidental cross-node data copy can happen.
+    # A deliberately stopped version was successfully deployed before it was
+    # stopped.  It remains a valid update target; only never-published and
+    # failed-only projects must go through their first deployment flow.
     first_success = db.scalar(select(Deployment).where(
         Deployment.project_id == project.id,
-        Deployment.status == DeployStatus.success,
+        Deployment.status.in_((DeployStatus.success, DeployStatus.stopped)),
+        Deployment.release.is_not(None),
     ).order_by(Deployment.created_at.asc()).limit(1))
     target_node_id = first_success.node_id if first_success else body.node_id
     node = db.get(Node, target_node_id) if target_node_id else None

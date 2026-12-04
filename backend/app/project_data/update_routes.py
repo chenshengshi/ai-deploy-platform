@@ -19,7 +19,7 @@ from ..deployment.gateway_services import (
 )
 from ..deployment.settings import get_deployment_settings
 from ..git_credentials import credential_for_user
-from ..models import DeployStatus, Deployment, Node, Project, ProjectDomainConfig, Role, User
+from ..models import DeployStatus, Deployment, Node, Project, ProjectDomainConfig, Role, SourceType, User
 from ..schemas import ProjectOut, ProjectUpdate
 
 
@@ -53,7 +53,21 @@ def update_project(item_id: str, body: ProjectUpdate, db: Session = Depends(get_
     if "git_url" in fields_set:
         item.git_url = body.git_url.strip() if body.git_url else None
     if "git_branch" in fields_set and body.git_branch:
-        item.git_branch = body.git_branch.strip()
+        next_branch = body.git_branch.strip()
+        if not next_branch:
+            raise HTTPException(400, "Git 分支不能为空")
+        if item.source_type == SourceType.git and next_branch != item.git_branch:
+            # A Git cache and its analysis belong to one branch. Never reuse
+            # them after changing branches, even if the previous branch name
+            # was only a typo.
+            item.source_path = None
+            item.integration_analysis_json = json.dumps({
+                "status": "source_missing",
+                "phase": "source_missing",
+                "progress": 0,
+                "summary": "Git 分支已修改，请重新拉取并分析源码后再发布。",
+            }, ensure_ascii=False)
+        item.git_branch = next_branch
     if "git_credential_id" in fields_set:
         credential_for_user(db, user, body.git_credential_id)
         item.git_credential_id = body.git_credential_id

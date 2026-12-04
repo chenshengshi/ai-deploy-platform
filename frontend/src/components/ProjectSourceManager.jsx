@@ -1,5 +1,5 @@
-import { Activity, FolderGit2, GitBranch, LoaderCircle, RefreshCw, ShieldCheck, Upload } from "lucide-react";
-import React from "react";
+import { Activity, Check, FolderGit2, GitBranch, LoaderCircle, Pencil, RefreshCw, ShieldCheck, Upload, X } from "lucide-react";
+import React, { useEffect, useState } from "react";
 import { projectSourceState } from "../projectState";
 
 function SourceStatus({ analysis }) {
@@ -21,10 +21,29 @@ function SourceStatus({ analysis }) {
   );
 }
 
-export default function ProjectSourceManager({ project, analysis, canEdit, onUpdate }) {
+export default function ProjectSourceManager({ project, analysis, canEdit, onUpdate, onBranchChange }) {
   const isGit = project.source_type === "git";
   const gitWorkspace = `/data/yunzhou/builder/projects/${project.slug}/runs`;
   const buildRows = analysis?.build_environment || [];
+  const [editingBranch, setEditingBranch] = useState(false);
+  const [branch, setBranch] = useState(project.git_branch || "main");
+  const [savingBranch, setSavingBranch] = useState(false);
+  useEffect(() => setBranch(project.git_branch || "main"), [project.git_branch]);
+  const cancelBranchEdit = () => {
+    setBranch(project.git_branch || "main");
+    setEditingBranch(false);
+  };
+  const saveBranch = async () => {
+    const nextBranch = branch.trim();
+    if (!nextBranch || savingBranch) return;
+    setSavingBranch(true);
+    try {
+      await onBranchChange?.(nextBranch);
+      setEditingBranch(false);
+    } finally {
+      setSavingBranch(false);
+    }
+  };
   return (
     <div className="source-manager">
       <div className="project-config-intro">
@@ -34,7 +53,17 @@ export default function ProjectSourceManager({ project, analysis, canEdit, onUpd
       <SourceStatus analysis={analysis} />
       <section className={`source-manager-current${isGit ? " is-git" : ""}`}>
         <div><small>当前来源</small><b>{isGit ? "Git 仓库" : "平台上传"}</b></div>
-        <div className="source-manager-location"><small>{isGit ? "仓库地址" : "源码目录"}</small><code title={isGit ? project.git_url : project.source_path}>{isGit ? project.git_url || "未配置" : project.source_path || "平台托管源码"}</code>{isGit && <span><GitBranch />{project.git_branch || "默认分支"}</span>}</div>
+        <div className="source-manager-location"><small>{isGit ? "仓库地址" : "源码目录"}</small><code title={isGit ? project.git_url : project.source_path}>{isGit ? project.git_url || "未配置" : project.source_path || "平台托管源码"}</code>{isGit && <div className={`source-branch${editingBranch ? " editing" : ""}`}>
+          <GitBranch />
+          {editingBranch ? <>
+            <input autoFocus value={branch} maxLength="100" onChange={(event) => setBranch(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") saveBranch(); if (event.key === "Escape") cancelBranchEdit(); }} aria-label="Git 分支" />
+            <button className="icon" title="保存分支" disabled={!branch.trim() || savingBranch} onClick={saveBranch}>{savingBranch ? <LoaderCircle className="spin" /> : <Check />}</button>
+            <button className="icon" title="取消修改" disabled={savingBranch} onClick={cancelBranchEdit}><X /></button>
+          </> : <>
+            <b>{project.git_branch || "默认分支"}</b>
+            {canEdit && <button className="icon source-branch-edit" title="修改 Git 分支" onClick={() => setEditingBranch(true)}><Pencil /></button>}
+          </>}
+        </div>}</div>
         {isGit && <div className="source-manager-location"><small>构建临时目录</small><code title={gitWorkspace}>{gitWorkspace}</code><span>拉取、分析和构建完成后自动清理</span></div>}
         <div><small>项目标识</small><b>{project.slug}</b></div>
       </section>

@@ -339,6 +339,11 @@ def delete_node(item_id: str, db: Session = Depends(get_db), user: User = Depend
         names = sorted({(db.get(Project, deployment.project_id).name if db.get(Project, deployment.project_id) else deployment.project_id) for deployment in active})
         raise HTTPException(409, "该节点仍有运行中的项目，请先停止后再删除：" + "、".join(names[:8]))
     stopped_records = db.scalars(select(Deployment).where(Deployment.node_id == item.id)).all()
+    if stopped_records:
+        raise HTTPException(
+            409,
+            f"该节点保留 {len(stopped_records)} 条发布记录。为保留项目历史，存在发布记录的节点不允许删除。",
+        )
     open_api_job_count = db.scalar(select(func.count()).select_from(OpenApiDeploymentJob).where(OpenApiDeploymentJob.node_id == item.id)) or 0
     replica_count = db.scalar(select(func.count()).select_from(ProjectReplica).where(ProjectReplica.node_id == item.id)) or 0
     reservation_count = db.scalar(select(func.count()).select_from(DeploymentPortReservation).where(DeploymentPortReservation.node_id == item.id)) or 0
@@ -382,9 +387,11 @@ def node_delete_preview(item_id: str, db: Session = Depends(get_db), _: User = D
             "status": deployment.status.value,
             "release": deployment.release,
         })
+    block_reason = "active" if active else ("history" if records else "")
     return {
         "node_id": item.id,
-        "can_delete": not active,
+        "can_delete": not block_reason,
+        "block_reason": block_reason,
         "active_projects": active,
         "stopped_record_count": len(records) - len(active),
     }

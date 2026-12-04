@@ -1985,7 +1985,7 @@ function Projects({ me }) {
                       setSelected(x);
                     }
                   }}
-                  canUpdate={me.role !== "viewer" && !!state.deployment}
+                  canUpdate={me.role !== "viewer" && ["online", "stopped"].includes(state.kind) && !!state.deployment}
                   updateLoading={state.secondaryKind === "working"}
                   onUpdate={(event) => openQuickRelease(x, state, event)}
                   primary={{ kind: state.kind, label: state.action }}
@@ -3838,6 +3838,19 @@ function ProjectDetail({
           analysis={integrationAnalysis || project.source_analysis}
           canEdit={canEdit}
           onUpdate={() => setSourceUpdateProject(project)}
+          onBranchChange={async (gitBranch) => {
+            try {
+              const updated = await api(`/projects/${project.id}`, {
+                method: "PATCH",
+                body: JSON.stringify({ git_branch: gitBranch }),
+              });
+              onUpdated?.(updated);
+              notify?.(`已切换为 ${gitBranch} 分支，请重新获取源码后再发布。`, "success");
+            } catch (error) {
+              notify?.(error.message, "error");
+              throw error;
+            }
+          }}
         />
       ) : (
         <div className="project-release-list">
@@ -6243,12 +6256,14 @@ function Nodes() {
           title="删除服务器节点"
           text={deleting.preview.can_delete
             ? `确定删除“${deleting.node.name}”吗？`
-            : `“${deleting.node.name}”仍有 ${deleting.preview.active_projects.length} 个运行中项目`}
+            : deleting.preview.block_reason === "history"
+              ? `“${deleting.node.name}”保留 ${deleting.preview.stopped_record_count} 条发布记录`
+              : `“${deleting.node.name}”仍有 ${deleting.preview.active_projects.length} 个运行中项目`}
           description={deleting.preview.can_delete
-            ? (deleting.preview.stopped_record_count
-              ? `该节点上的 ${deleting.preview.stopped_record_count} 条已停止发布记录将一并清理。`
-              : "该节点没有运行中的项目，可以安全删除。")
-            : `请先停止以下项目：${deleting.preview.active_projects.map((item) => item.project_name).join("、")}。停止后再删除节点。`}
+            ? "该节点没有发布记录，可以安全删除。"
+            : deleting.preview.block_reason === "history"
+              ? "为保留项目发布历史，存在发布记录的节点不允许删除。"
+              : `请先停止以下项目：${deleting.preview.active_projects.map((item) => item.project_name).join("、")}。停止后再删除节点。`}
           confirmText={deleting.preview.can_delete ? "删除节点" : "我知道了"}
           onClose={() => setDeleting(null)}
           onConfirm={() => deleting.preview.can_delete ? remove(deleting.node) : setDeleting(null)}
