@@ -2881,7 +2881,7 @@ function ProjectDetail({
   const testIntegration = async (service) => {
     setIntegrationTesting(service);
     try {
-      const prefix = service === "mysql" ? "YUNZHOU_MYSQL_" : "YUNZHOU_REDIS_";
+      const prefix = service === "mysql" ? "YUNZHOU_MYSQL_" : service === "postgres" ? "YUNZHOU_POSTGRES_" : "YUNZHOU_REDIS_";
       const binding = integrationAnalysis?.integration_bindings?.[service] || {};
       const value = (field) => envValues[binding[field]] ?? envValues[`${prefix}${field.toUpperCase()}`] ?? "";
       const result = await api(`/projects/${project.id}/integration-test`, {
@@ -2889,7 +2889,7 @@ function ProjectDetail({
         body: JSON.stringify({
           service,
           node_id: node,
-          host: value("host"), port: value("port") || (service === "mysql" ? "3306" : "6379"),
+          host: value("host"), port: value("port") || (service === "mysql" ? "3306" : service === "postgres" ? "5432" : "6379"),
           database: value("database") || (service === "redis" ? "0" : ""),
           username: value("username"), password: value("password"),
         }),
@@ -3289,12 +3289,15 @@ function ProjectDetail({
   const analysisInferred = (integrationAnalysis?.inferred || [])
     .filter((item, index, all) => item?.key && all.findIndex((row) => row?.key === item.key) === index);
   const manualAnalysisItems = analysisRequired.filter((item) =>
-    !item.key.startsWith("YUNZHOU_MYSQL_") && !item.key.startsWith("YUNZHOU_REDIS_"));
+    !item.key.startsWith("YUNZHOU_MYSQL_") && !item.key.startsWith("YUNZHOU_POSTGRES_") && !item.key.startsWith("YUNZHOU_REDIS_"));
+  const hasPreservableConnections = integrationAnalysis?.status === "completed" && (
+    manualAnalysisItems.length > 0 || (integrationAnalysis.services || []).some((name) => /mysql|postgres/i.test(name))
+  );
   const mysqlBinding = integrationAnalysis?.integration_bindings?.mysql || {
     host: "MYSQL_HOST", port: "MYSQL_PORT", database: "MYSQL_DATABASE", username: "MYSQL_USERNAME", password: "MYSQL_PASSWORD",
   };
-  const redisBinding = integrationAnalysis?.integration_bindings?.redis || {
-    host: "REDIS_HOST", port: "REDIS_PORT", database: "REDIS_DATABASE", password: "REDIS_PASSWORD",
+  const postgresBinding = integrationAnalysis?.integration_bindings?.postgres || {
+    host: "POSTGRES_HOST", port: "POSTGRES_PORT", database: "POSTGRES_DATABASE", username: "POSTGRES_USERNAME", password: "POSTGRES_PASSWORD",
   };
   const integrationValue = (service, field, binding) => envValues[binding[field]] ?? envValues[`YUNZHOU_${service.toUpperCase()}_${field.toUpperCase()}`] ?? "";
   const setIntegrationValue = (_service, field, binding, value) => setEnvValues({
@@ -3607,7 +3610,7 @@ function ProjectDetail({
                   {!!sourceAnalysis.services?.length && <small>识别服务：{sourceAnalysis.services.join("、")}</small>}
                 </div>
               )}
-              {deploymentMode === "preserve_integrations" && (
+              {deploymentMode === "preserve_integrations" && hasPreservableConnections && (
                 <div className="preserve-config-panel">
                   <div className="preserve-config-head">
                     <div><Settings /><span><b>现有服务连接配置</b><small>部署前先让 AI 根据源码生成所需配置项</small></span></div>
@@ -3648,21 +3651,22 @@ function ProjectDetail({
                             ) : <div className="managed-service-note"><Bot />发布时由 AI 创建项目专用 MySQL，并自动生成数据库和凭据。</div>}
                           </div>
                         )}
-                        {(integrationAnalysis.services || []).some((name) => /redis/i.test(name)) && (
+                        {(integrationAnalysis.services || []).some((name) => /postgres/i.test(name)) && (
                           <div className="service-choice-card">
                             <label className="service-choice-toggle">
-                              <input type="checkbox" checked={integrationModes.redis === "external"} onChange={(event) => setIntegrationModes((current) => ({ ...current, redis: event.target.checked ? "external" : "managed" }))} />
-                              <span><b>使用现有 Redis</b><small>勾选后填写现有 Redis；不勾选由平台自动创建</small></span>
+                              <input type="checkbox" checked={integrationModes.postgres === "external"} onChange={(event) => setIntegrationModes((current) => ({ ...current, postgres: event.target.checked ? "external" : "managed" }))} />
+                              <span><b>使用现有 PostgreSQL</b><small>勾选后填写现有 PostgreSQL；不勾选由平台自动创建</small></span>
                             </label>
-                            {integrationModes.redis === "external" ? (
+                            {integrationModes.postgres === "external" ? (
                               <div className="service-fields">
-                                <Field label={`Redis 地址（${redisBinding.host}）`}><input value={integrationValue("redis", "host", redisBinding)} onChange={(e) => setIntegrationValue("redis", "host", redisBinding, e.target.value)} placeholder="例如 192.168.4.16" /></Field>
-                                <Field label={`端口（${redisBinding.port}）`}><input value={integrationValue("redis", "port", redisBinding) || "6379"} onChange={(e) => setIntegrationValue("redis", "port", redisBinding, e.target.value)} placeholder="6379" /></Field>
-                                <Field label={`库编号（${redisBinding.database}）`}><input value={integrationValue("redis", "database", redisBinding) || "0"} onChange={(e) => setIntegrationValue("redis", "database", redisBinding, e.target.value)} placeholder="0" /></Field>
-                                <Field label={`密码（${redisBinding.password}，可不填）`}><input type="password" value={integrationValue("redis", "password", redisBinding)} onChange={(e) => setIntegrationValue("redis", "password", redisBinding, e.target.value)} /></Field>
-                                <div className="service-test-row"><button className="ghost" disabled={integrationTesting === "redis"} onClick={() => testIntegration("redis")}>{integrationTesting === "redis" ? <LoaderCircle className="spin" /> : <Activity />}测试 Redis 连接</button></div>
+                                <Field label={`数据库地址（${postgresBinding.host}）`}><input value={integrationValue("postgres", "host", postgresBinding)} onChange={(e) => setIntegrationValue("postgres", "host", postgresBinding, e.target.value)} placeholder="例如 192.168.4.16" /></Field>
+                                <Field label={`端口（${postgresBinding.port}）`}><input value={integrationValue("postgres", "port", postgresBinding) || "5432"} onChange={(e) => setIntegrationValue("postgres", "port", postgresBinding, e.target.value)} placeholder="5432" /></Field>
+                                <Field label={`数据库名称（${postgresBinding.database}）`}><input value={integrationValue("postgres", "database", postgresBinding)} onChange={(e) => setIntegrationValue("postgres", "database", postgresBinding, e.target.value)} /></Field>
+                                <Field label={`用户名（${postgresBinding.username}）`}><input value={integrationValue("postgres", "username", postgresBinding)} onChange={(e) => setIntegrationValue("postgres", "username", postgresBinding, e.target.value)} /></Field>
+                                <Field label={`密码（${postgresBinding.password}）`}><input type="password" value={integrationValue("postgres", "password", postgresBinding)} onChange={(e) => setIntegrationValue("postgres", "password", postgresBinding, e.target.value)} /></Field>
+                                <div className="service-test-row"><button className="ghost" disabled={integrationTesting === "postgres"} onClick={() => testIntegration("postgres")}>{integrationTesting === "postgres" ? <LoaderCircle className="spin" /> : <Activity />}测试 PostgreSQL 连接</button></div>
                               </div>
-                            ) : <div className="managed-service-note"><Bot />发布时由 AI 创建项目专用 Redis，并自动完成连接配置。</div>}
+                            ) : <div className="managed-service-note"><Bot />发布时由 AI 创建项目专用 PostgreSQL，并自动完成连接配置。</div>}
                           </div>
                         )}
                       </div>
@@ -3683,12 +3687,8 @@ function ProjectDetail({
                       </details>}
                     </>
                   ) : (
-                    <div className="integration-analysis-empty">尚未分析。点击按钮后，平台会识别 MySQL、Redis、MinIO 和其他外部服务。</div>
+                    <div className="integration-analysis-empty">尚未分析。完成分析后，平台会展示需要确认的 MySQL、PostgreSQL 与其他部署配置。</div>
                   )}
-                  <details className="raw-environment-editor">
-                    <summary>高级方式：查看或编辑原始环境变量</summary>
-                    <textarea rows="12" value={envText} onChange={(event) => setEnvText(event.target.value)} placeholder="KEY=VALUE，每行一项" />
-                  </details>
                 </div>
               )}
               {deploymentMode === "managed_fresh" && !!managedEnvText && (

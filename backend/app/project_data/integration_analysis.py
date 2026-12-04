@@ -53,6 +53,13 @@ def _integration_bindings(text: str) -> dict[str, dict[str, str]]:
             "username": _source_env_key(text, ("MYSQL_USERNAME", "MYSQL_USER", "DB_USERNAME", "DB_USER", "DATABASE_USERNAME"), "MYSQL_USERNAME"),
             "password": _source_env_key(text, ("MYSQL_PASSWORD", "DB_PASSWORD", "DATABASE_PASSWORD"), "MYSQL_PASSWORD"),
         },
+        "postgres": {
+            "host": _source_env_key(text, ("POSTGRES_HOST", "POSTGRESQL_HOST", "PGHOST", "DB_HOST", "DATABASE_HOST"), "POSTGRES_HOST"),
+            "port": _source_env_key(text, ("POSTGRES_PORT", "POSTGRESQL_PORT", "PGPORT", "DB_PORT", "DATABASE_PORT"), "POSTGRES_PORT"),
+            "database": _source_env_key(text, ("POSTGRES_DATABASE", "POSTGRES_DB", "POSTGRESQL_DATABASE", "PGDATABASE", "DB_DATABASE", "DB_NAME"), "POSTGRES_DATABASE"),
+            "username": _source_env_key(text, ("POSTGRES_USERNAME", "POSTGRES_USER", "POSTGRESQL_USERNAME", "PGUSER", "DB_USERNAME", "DB_USER"), "POSTGRES_USERNAME"),
+            "password": _source_env_key(text, ("POSTGRES_PASSWORD", "POSTGRESQL_PASSWORD", "PGPASSWORD", "DB_PASSWORD"), "POSTGRES_PASSWORD"),
+        },
         "redis": {
             "host": _source_env_key(text, ("REDIS_HOST", "CACHE_HOST"), "REDIS_HOST"),
             "port": _source_env_key(text, ("REDIS_PORT", "CACHE_PORT"), "REDIS_PORT"),
@@ -222,6 +229,16 @@ def analyze_project_integrations_service(item_id: str, db: Session, user: User):
             inferred.append({"key": "YUNZHOU_MYSQL_PORT", "value": "3306", "source": "MySQL 默认端口", "confidence": "high"})
             if db_name:
                 inferred.append({"key": "YUNZHOU_MYSQL_DATABASE", "value": db_name, "source": "源码 JDBC 配置", "confidence": "high"})
+        if any(token in lower for token in ("jdbc:postgresql", "postgresql", "asyncpg", "psycopg", "pg_connect")):
+            services.append("PostgreSQL")
+            required.extend([
+                {"key": "YUNZHOU_POSTGRES_HOST", "reason": "现有 PostgreSQL 地址", "secret": False},
+                {"key": "YUNZHOU_POSTGRES_PORT", "reason": "现有 PostgreSQL 端口", "secret": False},
+                {"key": "YUNZHOU_POSTGRES_DATABASE", "reason": "数据库名称", "secret": False},
+                {"key": "YUNZHOU_POSTGRES_USERNAME", "reason": "现有 PostgreSQL 用户名", "secret": False},
+                {"key": "YUNZHOU_POSTGRES_PASSWORD", "reason": "现有 PostgreSQL 密码", "secret": True},
+            ])
+            inferred.append({"key": "YUNZHOU_POSTGRES_PORT", "value": "5432", "source": "PostgreSQL 默认端口", "confidence": "high"})
         if "redis" in lower:
             services.append("Redis")
             required.extend([
@@ -368,6 +385,8 @@ def analyze_project_integrations_service(item_id: str, db: Session, user: User):
                     "YUNZHOU_HOST_PORT",
                     "YUNZHOU_MYSQL_HOST", "YUNZHOU_MYSQL_PORT", "YUNZHOU_MYSQL_DATABASE",
                     "YUNZHOU_MYSQL_USERNAME", "YUNZHOU_MYSQL_PASSWORD",
+                    "YUNZHOU_POSTGRES_HOST", "YUNZHOU_POSTGRES_PORT", "YUNZHOU_POSTGRES_DATABASE",
+                    "YUNZHOU_POSTGRES_USERNAME", "YUNZHOU_POSTGRES_PASSWORD",
                     "CRM_DB_PASSWORD", "CRM_DB_ROOT_PASSWORD",
                     "YUNZHOU_REDIS_HOST", "YUNZHOU_REDIS_PORT", "YUNZHOU_REDIS_PASSWORD",
                     "YUNZHOU_REDIS_DATABASE", "CRM_REDIS_PASSWORD",
@@ -377,7 +396,7 @@ def analyze_project_integrations_service(item_id: str, db: Session, user: User):
                 required = [row for row in required if row.get("key") not in managed_keys]
                 inferred = [
                     row for row in inferred
-                    if not str(row.get("key") or "").startswith(("YUNZHOU_MYSQL_", "YUNZHOU_REDIS_"))
+                    if not str(row.get("key") or "").startswith(("YUNZHOU_MYSQL_", "YUNZHOU_POSTGRES_", "YUNZHOU_REDIS_"))
                 ]
             else:
                 # Preserve mode is decided per dependency, not as one global
@@ -392,6 +411,8 @@ def analyze_project_integrations_service(item_id: str, db: Session, user: User):
                     managed_prefixes.append("YUNZHOU_MYSQL_")
                 if user_values.get("YUNZHOU_REDIS_MODE", "managed").lower() != "external":
                     managed_prefixes.append("YUNZHOU_REDIS_")
+                if user_values.get("YUNZHOU_POSTGRES_MODE", "managed").lower() != "external":
+                    managed_prefixes.append("YUNZHOU_POSTGRES_")
                 if managed_prefixes:
                     required = [
                         row for row in required

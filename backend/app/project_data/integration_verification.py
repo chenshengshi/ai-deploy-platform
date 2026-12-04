@@ -1,4 +1,4 @@
-"""Read-only external MySQL and Redis connection verification."""
+"""Read-only external database connection verification."""
 
 import re
 import shlex
@@ -33,7 +33,7 @@ def test_project_integration(item_id: str, body: dict, db: Session = Depends(get
     if not host or not re.fullmatch(r"[A-Za-z0-9_.:-]+", host):
         raise HTTPException(400, "请输入有效的服务地址")
     try:
-        port = int(body.get("port") or (3306 if service == "mysql" else 6379))
+        port = int(body.get("port") or (3306 if service == "mysql" else 5432 if service == "postgres" else 6379))
     except (TypeError, ValueError):
         raise HTTPException(400, "端口格式不正确")
     if not 1 <= port <= 65535:
@@ -49,6 +49,18 @@ def test_project_integration(item_id: str, body: dict, db: Session = Depends(get
                     "[ -n \"$image\" ] || exit 44; docker run --rm --pull=never --network host \"$image\" "
                     f"mysql --connect-timeout=6 -h {shlex.quote(host)} -P {port} -u {shlex.quote(username)} "
                     f"{shlex.quote('-p' + password)} -D {shlex.quote(database)} -Nse {shlex.quote('SELECT 1')}"
+                )
+                code, output = ssh.run(cmd, timeout=15)
+                ok = code == 0 and output.strip().endswith("1")
+            elif service == "postgres":
+                username, password, database = str(body.get("username") or "").strip(), str(body.get("password") or ""), str(body.get("database") or "").strip()
+                if not username or not database:
+                    raise HTTPException(400, "请填写数据库名称和 PostgreSQL 用户名")
+                cmd = (
+                    "image=$(docker images --format '{{.Repository}}:{{.Tag}}' | grep -E '^postgres:' | head -n1); "
+                    "[ -n \"$image\" ] || exit 44; docker run --rm --pull=never --network host "
+                    f"-e PGPASSWORD={shlex.quote(password)} \"$image\" psql -h {shlex.quote(host)} -p {port} "
+                    f"-U {shlex.quote(username)} -d {shlex.quote(database)} -tAc {shlex.quote('SELECT 1')}"
                 )
                 code, output = ssh.run(cmd, timeout=15)
                 ok = code == 0 and output.strip().endswith("1")
@@ -80,6 +92,12 @@ def test_project_integration(item_id: str, body: dict, db: Session = Depends(get
             raise HTTPException(502, "无法连接 MySQL，请检查地址、端口以及目标服务器网络")
         if service == "mysql" and "1130" in upper_output:
             raise HTTPException(502, "MySQL 已响应，但未允许该目标服务器远程登录")
+        if service == "postgres" and any(token in upper_output for token in ("PASSWORD AUTHENTICATION FAILED", "NO PASSWORD SUPPLIED")):
+            raise HTTPException(502, "PostgreSQL 地址可访问，但用户名或密码认证失败")
+        if service == "postgres" and "DOES NOT EXIST" in upper_output:
+            raise HTTPException(502, f"PostgreSQL 连接和认证成功，但数据库“{database}”不存在或当前账号无权访问")
+        if service == "postgres" and any(token in upper_output for token in ("CONNECTION REFUSED", "COULD NOT CONNECT", "NO ROUTE TO HOST")):
+            raise HTTPException(502, "无法连接 PostgreSQL，请检查地址、端口以及目标服务器网络")
         if service == "redis" and any(token in upper_output for token in ("WRONGPASS", "NOAUTH")):
             raise HTTPException(502, "Redis 已响应，但密码认证失败")
         if service == "redis" and any(token in upper_output for token in ("CONNECTION REFUSED", "COULD NOT CONNECT")):
