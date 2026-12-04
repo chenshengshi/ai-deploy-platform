@@ -20,7 +20,7 @@ from .auth import require
 from .config import settings
 from .database import Base, SessionLocal, get_db
 from .deployment.runtime_snapshot import runtime_snapshot
-from .models import Deployment, DeployStatus, Role, User
+from .models import Deployment, DeployStatus, Project, Role, SourceType, User
 
 
 router = APIRouter()
@@ -222,7 +222,30 @@ def _restore_database(db: Session, payload: dict) -> list[str]:
             if len(normalized) != len(rows):
                 raise HTTPException(400, f"备份中的 {table.name} 包含无效记录")
             db.execute(table.insert(), normalized)
+    _mark_restored_sources(db)
     return _mark_restored_runtime(db)
+
+
+def _mark_restored_sources(db: Session) -> None:
+    """Invalidate only analysis results whose local source tree is absent."""
+    for project in db.scalars(select(Project)).all():
+        candidates = []
+        if project.source_path:
+            candidates.append(Path(project.source_path))
+        if project.source_type == SourceType.git:
+            candidates.append(Path(settings.build_data_root) / "builder" / "projects" / project.slug / "source-cache")
+        if any(path.is_dir() for path in candidates):
+            continue
+        project.source_path = None
+        summary = (
+            "恢复后未找到本机 Git 源码缓存；请重新拉取并分析后再发布。"
+            if project.source_type == SourceType.git
+            else "恢复包不包含上传源码；请重新上传源码并分析后再发布。"
+        )
+        project.integration_analysis_json = json.dumps({
+            "status": "source_missing", "phase": "source_missing", "progress": 0,
+            "summary": summary, "restored": True,
+        }, ensure_ascii=False)
 
 
 def _mark_restored_runtime(db: Session) -> list[str]:

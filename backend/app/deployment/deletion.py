@@ -30,6 +30,7 @@ def deployment_delete_preview(item_id: str, db: Session = Depends(get_db), _: Us
         raise HTTPException(409, "项目或部署服务器已不存在，无法核实资源")
     resources = {"containers": [], "images": [], "directories": [], "gateway_files": [], "records": []}
     warnings = []
+    local_cleanup_available = False
     release_dirs = list(dict.fromkeys([
         f"{node.work_dir.rstrip('/')}/{project_directory(project)}/{item.release}",
         f"{node.work_dir.rstrip('/')}/{project.slug}/{item.release}",
@@ -91,6 +92,7 @@ def deployment_delete_preview(item_id: str, db: Session = Depends(get_db), _: Us
         scan_images(node)
     except Exception as exc:
         warnings.append(f"{node.name} 资源查询失败：{exc}")
+        local_cleanup_available = True
     gateway = platform_gateway_node(db)
     if gateway:
         candidates = [f"/data/yunzhou-control/data/gateway/conf.d/{item.id}.conf", f"/data/yunzhou-control/data/gateway/certs/{item.id}.crt", f"/data/yunzhou-control/data/gateway/certs/{item.id}.key"]
@@ -133,11 +135,11 @@ def deployment_delete_preview(item_id: str, db: Session = Depends(get_db), _: Us
         "preserved": ["数据库、Redis 等持久化数据", "项目配置与上传源码", "其他发布版本"],
     }
     analysis = analyze_delete_scope(db, inventory)
-    return {**inventory, "warnings": warnings, "ai": analysis, "ai_summary": analysis["summary"]}
+    return {**inventory, "warnings": warnings, "local_cleanup_available": local_cleanup_available, "ai": analysis, "ai_summary": analysis["summary"]}
 
 
 @router.delete("/api/deployments/{item_id}")
-def delete_deployment(item_id: str, remove_data: bool = False, db: Session = Depends(get_db), user: User = Depends(require(Role.admin, Role.deployer))):
+def delete_deployment(item_id: str, remove_data: bool = False, local_only: bool = False, db: Session = Depends(get_db), user: User = Depends(require(Role.admin, Role.deployer))):
     item = db.get(Deployment, item_id)
     if not item:
         raise HTTPException(404, "部署记录不存在")
@@ -181,6 +183,18 @@ def delete_deployment(item_id: str, remove_data: bool = False, db: Session = Dep
         Deployment.id != item.id,
         Deployment.status == DeployStatus.success,
     ).order_by(Deployment.created_at.desc()))
+    if local_only:
+        db.execute(delete(ProjectReplica).where(ProjectReplica.deployment_id == item.id))
+        audit(db, user, "delete_deployment_local_only", "deployment", item.id, json.dumps({
+            "project": project.name if project else item.project_id,
+            "release": item.release,
+            "node": node.name if node else item.node_id,
+            "reason": "原节点不可连接，仅删除恢复后的本地记录",
+        }, ensure_ascii=False))
+        remove_release_storage(item.id)
+        db.delete(item)
+        db.commit()
+        return {"ok": True, "cleanup": "原节点不可连接，已仅删除本平台的发布记录和日志；原服务器资源未执行清理。"}
     try:
         # Remove replica containers before their rows are cascaded with the
         # deployment record.  Otherwise they become invisible to the platform

@@ -318,7 +318,10 @@ def delete_node(item_id: str, db: Session = Depends(get_db), user: User = Depend
         raise HTTPException(404, "节点不存在")
     settings = db.get(DeploymentSettings, "default")
     if settings and settings.default_node_id == item.id:
-        raise HTTPException(409, "请先将另一台服务器设为默认发布服务器，再删除当前节点")
+        has_alternative = db.scalar(select(Node.id).where(Node.id != item.id).limit(1))
+        if has_alternative:
+            raise HTTPException(409, "请先将另一台服务器设为默认发布服务器，再删除当前节点")
+        settings.default_node_id = None
     active = db.scalars(select(Deployment).where(
         Deployment.node_id == item.id,
         Deployment.status.in_((DeployStatus.queued, DeployStatus.running, DeployStatus.success)),

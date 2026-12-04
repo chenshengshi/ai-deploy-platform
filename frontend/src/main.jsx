@@ -221,6 +221,11 @@ function DeleteDeploymentDialog({ item, busy, onConfirm, onClose }) {
           {busy ? <LoaderCircle className="spin" /> : <Trash2 />}
           {busy ? "正在逐项清理并复查..." : "删除清单中的本次发布资源"}
         </button>
+        {preview?.local_cleanup_available && (
+          <button className="danger-button" disabled={busy} onClick={() => onConfirm(false, true)}>
+            <Trash2 />仅删除本地恢复记录
+          </button>
+        )}
       </div>
     </Modal>
   );
@@ -4400,11 +4405,11 @@ function Deployments() {
     setToast({ text, type });
     setTimeout(() => setToast(null), 5000);
   };
-  const remove = async (removeData) => {
+  const remove = async (removeData, localOnly = false) => {
     setDeleteBusy(true);
     try {
       const result = await api(
-        `/deployments/${deleting.id}?remove_data=${removeData}`,
+        `/deployments/${deleting.id}?remove_data=${removeData}&local_only=${localOnly}`,
         { method: "DELETE" },
       );
       setDeleting(null);

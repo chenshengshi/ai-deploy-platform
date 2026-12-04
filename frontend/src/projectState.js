@@ -5,6 +5,7 @@ const sourcePhaseText = {
   completed: "分析完成",
   failed: "处理失败",
   ready: "源码已保存",
+  source_missing: "待重新获取源码",
 };
 
 export function projectSourceState(project) {
@@ -56,6 +57,7 @@ export function projectCardState(project, deployments, startingIds = new Set()) 
   if (stopped) return { kind: "stopped", label: "已停止", action: "重新启用", deployment: stopped };
   if (latest?.status === "failed") return { kind: "error", label: "上次发布失败", action: "查看原因", deployment: latest };
   if (latest?.status === "stopped") return { kind: "ready", label: "部署已停止", action: "重新部署" };
+  if (source.phase === "source_missing") return { kind: "ready", label: source.label, action: project.source_type === "git" ? "重新拉取" : "重新上传" };
   const imageReady = source.deployment_kind === "image";
   return { kind: source.phase === "failed" ? "error" : "ready", label: source.phase === "failed" ? "分析异常" : (imageReady ? "镜像已就绪" : "分析完成"), action: source.phase === "failed" ? "查看原因" : "部署" };
 }
