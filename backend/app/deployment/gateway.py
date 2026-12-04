@@ -17,6 +17,20 @@ from ..models import DeployStatus, Deployment, DeploymentPortReservation, Deploy
 from ..ssh import SSHNode
 from ..source_inspection import _public_path_from_value
 
+# Prefer the gateway managed by this platform's Compose project. Older
+# installations used a standalone container with this fixed name, so retain
+# it as a fallback. Sending HUP avoids relying on Nginx's transient
+# /run/nginx.pid file immediately after a gateway restart.
+GATEWAY_CONTAINER_SHELL = (
+    "gateway_container=$(docker ps -a --filter 'label=com.docker.compose.service=gateway' "
+    "--format '{{.Names}}' | head -n 1); "
+    'gateway_container="${gateway_container:-yunzhou-platform-gateway}"; '
+)
+GATEWAY_RELOAD_SHELL = (
+    GATEWAY_CONTAINER_SHELL
+    + 'docker exec "$gateway_container" nginx -t && docker kill -s HUP "$gateway_container"'
+)
+
 def platform_gateway_node(db) -> Node | None:
     for candidate in db.scalars(select(Node).where(Node.enabled.is_(True))).all():
         address = (candidate.public_address or "").strip()
@@ -513,17 +527,19 @@ server {{
             hide_legacy +
             f"cp {shlex.quote(filename)} {shlex.quote(filename)}.bak 2>/dev/null || true; "
             f"printf %s {shlex.quote(encoded)} | base64 -d > {shlex.quote(filename)}; "
-            "if docker ps -a --format '{{.Names}}' | grep -qx yunzhou-platform-gateway && "
+            "gateway_container=$(docker ps -a --filter 'label=com.docker.compose.service=gateway' --format '{{.Names}}' | head -n 1); "
+            "if [ -n \"$gateway_container\" ]; then docker start \"$gateway_container\" >/dev/null 2>&1 || true; "
+            "elif docker ps -a --format '{{.Names}}' | grep -qx yunzhou-platform-gateway && "
             "docker inspect yunzhou-platform-gateway --format '{{range .Mounts}}{{println .Source}}{{end}}' | grep -qx /data/yunzhou-control/data/gateway/certs && "
             "docker inspect yunzhou-platform-gateway --format '{{.Config.Image}}' | grep -qx nginx:1.30.6-alpine; then "
-            "docker start yunzhou-platform-gateway >/dev/null 2>&1 || true; "
+            "gateway_container=yunzhou-platform-gateway; docker start \"$gateway_container\" >/dev/null 2>&1 || true; "
             "else docker rm -f yunzhou-platform-gateway >/dev/null 2>&1 || true; docker run -d --name yunzhou-platform-gateway --restart unless-stopped --network host "
-            "-v /data/yunzhou-control/data/gateway/conf.d:/etc/nginx/conf.d:ro -v /data/yunzhou-control/data/gateway/certs:/etc/nginx/certs:ro nginx:1.30.6-alpine >/dev/null; fi; "
-            "if ! docker exec yunzhou-platform-gateway nginx -t; then "
+            "-v /data/yunzhou-control/data/gateway/conf.d:/etc/nginx/conf.d:ro -v /data/yunzhou-control/data/gateway/certs:/etc/nginx/certs:ro nginx:1.30.6-alpine >/dev/null; gateway_container=yunzhou-platform-gateway; fi; "
+            "if ! docker exec \"$gateway_container\" nginx -t; then "
             f"test -f {shlex.quote(filename)}.bak && mv {shlex.quote(filename)}.bak {shlex.quote(filename)} || rm -f {shlex.quote(filename)}; "
             + cert_restore + restore_legacy + " exit 43; fi; "
             + remove_legacy_backups +
-            "docker exec yunzhou-platform-gateway nginx -s reload"
+            "docker kill -s HUP \"$gateway_container\""
         )
         code, output = ssh.run(command, timeout=60)
         if code:
@@ -535,7 +551,7 @@ server {{
             ssh.run(
                 f"test -f {shlex.quote(filename)}.bak && mv {shlex.quote(filename)}.bak {shlex.quote(filename)} || rm -f {shlex.quote(filename)}; "
                 + cert_restore +
-                "docker exec yunzhou-platform-gateway nginx -t && docker exec yunzhou-platform-gateway nginx -s reload",
+                GATEWAY_RELOAD_SHELL,
                 timeout=30,
             )
             raise RuntimeError("平台网关映射后无法访问源站：" + output)
@@ -599,7 +615,7 @@ def restore_platform_gateway(db, project_id: str, snapshot: tuple[bool, str]) ->
         else:
             command = f"rm -f {shlex.quote(filename)}"
         code, output = ssh.run(
-            command + "; docker exec yunzhou-platform-gateway nginx -t && docker exec yunzhou-platform-gateway nginx -s reload",
+            command + "; " + GATEWAY_RELOAD_SHELL,
             timeout=30,
         )
     if code:
