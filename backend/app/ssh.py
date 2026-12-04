@@ -1,5 +1,4 @@
 import io
-import json
 import os
 import posixpath
 import shlex
@@ -118,72 +117,9 @@ def test_node(node: Node) -> dict:
     with SSHNode(node) as ssh:
         code, out = ssh.run("docker --version && docker compose version && uname -srm", timeout=30)
         if code:
-            raise RuntimeError(out)
+            raise RuntimeError(
+                "未检测到可用的 Docker 与 Docker Compose；请先在该服务器安装并启动 Docker 后重新测试。"
+                + (f" 原始输出：{out[-500:]}" if out else "")
+            )
     return {"resolved_ip": started, "detail": out.strip()}
-
-
-def ensure_node_runtime(node: Node, registry_ip: str | None = None) -> dict:
-    """Install the managed Docker runtime when missing and apply a conservative default mirror config."""
-    mirrors = ["https://docker.m.daocloud.io", "https://hub-mirror.c.163.com"]
-    registry_name = "yunzhou.hub:5000"
-    with SSHNode(node) as ssh:
-        privilege = "" if node.username == "root" else "sudo -n "
-        code, release = ssh.run(". /etc/os-release 2>/dev/null; printf '%s|%s' \"${ID:-unknown}\" \"${VERSION_ID:-0}\"")
-        if "centos|6" in release.lower() or "rhel|6" in release.lower():
-            raise RuntimeError("该服务器为 CentOS/RHEL 6，现代 Docker 不支持；请升级到 CentOS 7 或更新系统")
-        code, kernel = ssh.run("uname -r; uname -m; command -v systemctl")
-        if code or "systemctl" not in kernel or not any(arch in kernel for arch in ("x86_64", "aarch64")):
-            raise RuntimeError("服务器需要 64 位 Linux、systemd 和可运行现代 Docker 的内核")
-        code, _ = ssh.run("command -v docker >/dev/null 2>&1")
-        installed = code != 0
-        if installed:
-            kylin_install = (
-                f"{privilege}sh -c 'if command -v apt-get >/dev/null; then apt-get update && "
-                "(apt-get install -y docker.io docker-compose-plugin || apt-get install -y docker.io docker-compose); "
-                "elif command -v yum >/dev/null; then yum install -y docker docker-compose-plugin; else exit 45; fi'"
-            )
-            standard_install = (
-                "command -v curl >/dev/null 2>&1 || "
-                f"{privilege}sh -c 'command -v apt-get >/dev/null && apt-get update && apt-get install -y curl ca-certificates || "
-                "command -v yum >/dev/null && yum install -y curl ca-certificates'; "
-                f"curl -fsSL https://get.docker.com | {privilege}sh"
-            )
-            install = kylin_install if "kylin|" in release.lower() or "uos|" in release.lower() else standard_install
-            code, output = ssh.run(install, timeout=600)
-            if code:
-                raise RuntimeError("Docker 自动安装失败：" + output[-2000:])
-        # Merge locally through SFTP so minimal target systems do not need
-        # Python, jq or another JSON editor installed.
-        daemon_config = {}
-        sftp = ssh.client.open_sftp()
-        try:
-            try:
-                with sftp.open("/etc/docker/daemon.json", "r") as handle:
-                    daemon_config = json.loads(handle.read().decode() or "{}")
-            except FileNotFoundError:
-                daemon_config = {}
-            daemon_config.setdefault("registry-mirrors", mirrors)
-            insecure = daemon_config.setdefault("insecure-registries", [])
-            if registry_name not in insecure:
-                insecure.append(registry_name)
-            with sftp.open("/tmp/yunzhou-daemon.json", "w") as handle:
-                handle.write(json.dumps(daemon_config, ensure_ascii=False, indent=2) + "\n")
-            sftp.chmod("/tmp/yunzhou-daemon.json", 0o600)
-        finally:
-            sftp.close()
-        hosts = (
-            f"{privilege}sed -i '/[[:space:]]yunzhou\\.hub$/d' /etc/hosts; "
-            f"printf '%s\\n' {shlex.quote(registry_ip + ' yunzhou.hub')} | {privilege}tee -a /etc/hosts >/dev/null; "
-        ) if registry_ip else ""
-        configure = (
-            hosts +
-            f"{privilege}install -m 0644 /tmp/yunzhou-daemon.json /etc/docker/daemon.json; rm -f /tmp/yunzhou-daemon.json; "
-            f"{privilege}systemctl enable docker; {privilege}systemctl restart docker; "
-            f"docker --version; docker compose version; getent hosts yunzhou.hub; "
-            f"docker info --format '{{{{json .RegistryConfig.IndexConfigs}}}}' | grep -F {shlex.quote(registry_name)}"
-        )
-        code, output = ssh.run(configure, timeout=180)
-        if code:
-            raise RuntimeError("Docker 环境配置失败：" + output[-2000:])
-    return {"installed": installed, "mirrors": mirrors, "registry": registry_name, "detail": output.strip()}
 

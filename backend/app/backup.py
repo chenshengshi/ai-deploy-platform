@@ -1,4 +1,6 @@
 import json
+import hashlib
+import hmac
 import re
 import shutil
 import tarfile
@@ -11,6 +13,7 @@ from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse
+from cryptography.fernet import InvalidToken
 from sqlalchemy import DateTime, Enum as SqlEnum, select
 from sqlalchemy.orm import Session
 
@@ -18,6 +21,7 @@ from .ai import analyze_backup_scope
 from .audit import audit, cleanup_audit_logs
 from .auth import require
 from .config import settings
+from .config import decrypt
 from .database import Base, SessionLocal, get_db
 from .deployment.runtime_snapshot import runtime_snapshot
 from .models import Deployment, DeployStatus, Project, Role, SourceType, User
@@ -33,6 +37,43 @@ _backup_scheduler_started = False
 _backup_lock = threading.Lock()
 _restore_lock = threading.Lock()
 _last_audit_cleanup_date: str | None = None
+
+
+def encryption_key_fingerprint() -> str:
+    """A comparison-only marker; the encryption key is never put in a backup."""
+    return hashlib.sha256(settings.fernet_key).hexdigest()
+
+
+def _validate_backup_encryption(manifest: dict, payload: dict) -> None:
+    """Reject a restore before replacing data when encrypted values cannot decrypt.
+
+    Old backups did not carry a fingerprint, so also probe an actual encrypted
+    value.  This keeps those backups safe instead of letting the API restart
+    later with an opaque ``InvalidToken`` error.
+    """
+    expected = str(manifest.get("encryption_key_fingerprint") or "")
+    if expected and not hmac.compare_digest(expected, encryption_key_fingerprint()):
+        raise HTTPException(
+            409,
+            "备份使用的加密密钥与当前环境不一致；请先配置来源平台的 ENCRYPTION_KEY（若来源未设置该项，则使用同一 APP_SECRET）后重试恢复。",
+        )
+    for rows in payload.values():
+        if not isinstance(rows, list):
+            continue
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            for key, value in row.items():
+                if not (key.endswith("_encrypted") and isinstance(value, str) and value):
+                    continue
+                try:
+                    decrypt(value)
+                except InvalidToken as exc:
+                    raise HTTPException(
+                        409,
+                        "备份中的加密配置无法用当前密钥解密；请先配置来源平台的 ENCRYPTION_KEY（若来源未设置该项，则使用同一 APP_SECRET）后重试恢复。",
+                    ) from exc
+                return
 
 
 def backup_items() -> list[dict]:
@@ -146,6 +187,7 @@ def perform_backup(db: Session, user: User | None = None) -> dict:
             "source_recovery": "Git 项目按仓库地址、分支和提交重新拉取；上传项目需由用户重新上传原包。",
             "excluded_directories": sorted(BACKUP_EXCLUDED_DIRS),
             "ai_analysis": analysis,
+            "encryption_key_fingerprint": encryption_key_fingerprint(),
             "note": "敏感字段保持数据库中的加密状态；恢复时必须使用原 ENCRYPTION_KEY。",
         }
         manifest_path = temp_dir / "manifest.json"
@@ -316,6 +358,7 @@ def restore_backup(
         if active:
             raise HTTPException(409, "当前有发布任务正在运行，完成或停止后才能恢复平台备份")
         manifest, payload = _backup_payload(archive)
+        _validate_backup_encryption(manifest, payload)
         # Keep a recoverable checkpoint before any destructive database work.
         perform_backup(db, user)
         db.rollback()

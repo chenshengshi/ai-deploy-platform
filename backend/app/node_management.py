@@ -19,7 +19,7 @@ from .models import Deployment, DeploymentSettings, DeployStatus, Node, OpenApiD
 from .proxy import get_proxy_config, proxy_with_auth, redact_proxy
 from .deployment.settings import get_deployment_settings
 from .schemas import NodeIn, NodeOut, NodeTest, NodeUpdate
-from .ssh import SSHNode, ensure_node_runtime, test_node
+from .ssh import SSHNode, test_node
 
 
 router = APIRouter()
@@ -174,12 +174,12 @@ def node_resources(db: Session = Depends(get_db), _: User = Depends(current_user
 
 @router.post("/api/nodes", response_model=NodeOut)
 def create_node(body: NodeIn, db: Session = Depends(get_db), user: User = Depends(require(Role.admin))):
+    if not body.secret:
+        raise HTTPException(400, "添加节点需要 SSH 密码或私钥；平台不会默认获取或保存宿主机权限")
     item = Node(**body.model_dump(exclude={"secret", "public_address"}), secret_encrypted=encrypt(body.secret), public_address=body.public_address or body.host)
     db.add(item)
     db.flush()
     try:
-        gateway = platform_gateway_node(db)
-        ensure_node_runtime(item, gateway.host if gateway else None)
         test_node(item)
         if item.docker_proxy_enabled:
             apply_node_docker_proxy(item, db, True)
@@ -294,8 +294,6 @@ def update_node(item_id: str, body: NodeUpdate, db: Session = Depends(get_db), u
     if body.secret:
         item.secret_encrypted = encrypt(body.secret)
     try:
-        gateway = platform_gateway_node(db)
-        ensure_node_runtime(item, gateway.host if gateway else None)
         test_node(item)
         item.last_status, item.last_error = "online", None
         if proxy_changed:

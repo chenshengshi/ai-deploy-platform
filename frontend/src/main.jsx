@@ -6414,7 +6414,7 @@ function NodeModal({ node, onClose, onDone, notify }) {
         </div>
         <Field
           label={form.auth_type === "password" ? "SSH 密码" : "SSH 私钥"}
-          hint={node ? "留空表示保留原凭据" : ""}
+          hint={node ? "留空表示保留原凭据" : "首次添加必填；节点仅通过 SSH 管理，不会默认取得本机 Docker 权限"}
         >
           {form.auth_type === "password" ? (
             <input
@@ -6446,11 +6446,11 @@ function NodeModal({ node, onClose, onDone, notify }) {
           />
         </Field>
         <label className="node-proxy-option">
-          <input type="checkbox" checked={form.docker_proxy_enabled} disabled={stagingProxy || (node && proxyActual === null && !proxyStatusError)}
+          <input type="checkbox" checked={form.docker_proxy_enabled} disabled={!node || stagingProxy || (node && proxyActual === null && !proxyStatusError)}
             onChange={(e) => changeDockerProxy(e.target.checked)} />
           <span>
             <b>Docker 镜像拉取使用平台代理</b>
-            <small>勾选立即创建配置文件，取消立即删除；点击保存修改时才会重启该节点 Docker。</small>
+            <small>{node ? "修改代理设置时才会重启该节点 Docker；普通保存、连接测试和节点登记不会重启 Docker。" : "请先保存节点；Docker 代理需在节点创建后单独配置。"}</small>
             {proxyActual?.active && <em>当前已生效 · {proxyActual.https_proxy || proxyActual.http_proxy}</em>}
             {proxyActual?.pending_restart && <em className="danger-text">配置文件已变更，等待保存后重启</em>}
             {node && proxyActual === null && !proxyStatusError && <em>正在读取实际状态</em>}
