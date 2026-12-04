@@ -2028,7 +2028,10 @@ function Projects({ me }) {
           notify={notify}
           onClose={() => setQuickRelease(null)}
           onQueued={load}
-          onProjectRefresh={(current) => setItems((existing) => existing.map((item) => item.id === current.id ? current : item))}
+          onProjectRefresh={(current, currentDeployments) => {
+            setItems((existing) => existing.map((item) => item.id === current.id ? current : item));
+            if (Array.isArray(currentDeployments)) setDeployments(currentDeployments);
+          }}
           initialTracking={quickRelease.active}
         />
       )}{" "}

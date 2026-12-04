@@ -20,7 +20,10 @@ export default function QuickReleaseDialog({ project, notify, onClose, onQueued,
       try {
         const [current, deployments] = await Promise.all([api(`/projects/${project.id}`), api(`/deployments?project_id=${project.id}`)]);
         if (stopped) return;
-        onProjectRefresh?.(current);
+        // Return the same deployment snapshot used by this dialog.  Otherwise
+        // the project card can keep an old `running` record and keep spinning
+        // after this dialog has already reached success.
+        onProjectRefresh?.(current, deployments);
         const analysis = current.source_analysis || {};
         const phase = analysis.phase || analysis.status || "queued";
         const analysisProgress = Math.max(5, Math.min(65, Number(analysis.progress || 5)));
@@ -80,19 +83,19 @@ export default function QuickReleaseDialog({ project, notify, onClose, onQueued,
     }
   };
   return (
-    <Modal title={tracking ? "正在更新版本" : "更新版本"} onClose={busy ? undefined : onClose}>
+    <Modal title={tracking ? (progress.done ? "更新完成" : progress.failed ? "更新失败" : "正在更新版本") : "更新版本"} onClose={busy ? undefined : onClose}>
       <div className="quick-release-copy">
         <div className="quick-release-icon"><RefreshCw className={tracking && !progress.failed && !progress.done ? "spin" : ""} /></div>
         <div>
           <h4>{tracking ? project.name : isUpload ? "上传新版本源码并发布" : "拉取最新代码并发布"}</h4>
-          <p>{tracking ? "新版本正在后台处理。" : isUpload ? "上传后平台会重新分析、构建和验证新版本。" : `将拉取 ${project.git_branch || "默认"} 分支，重新分析、构建和验证新版本。`}</p>
+          <p>{tracking ? (progress.done ? "新版本已完成验证并已切换。" : progress.failed ? "新版本未切换，当前线上版本保持运行。" : "新版本正在后台处理。") : isUpload ? "上传后平台会重新分析、构建和验证新版本。" : `将拉取 ${project.git_branch || "默认"} 分支，重新分析、构建和验证新版本。`}</p>
         </div>
       </div>
       {!tracking && <p className="quick-release-note">当前线上版本会持续运行，只有新版本验证通过才会切换。</p>}
       {tracking && <div className={`quick-release-progress${progress.failed ? " is-failed" : ""}${progress.done ? " is-done" : ""}`}>
         <div><b>{progress.label}</b><strong>{progress.indeterminate ? "处理中" : `${progress.value}%`}</strong></div>
         <span><i className={progress.indeterminate ? "indeterminate" : ""} style={progress.indeterminate ? undefined : { width: `${progress.value}%` }} /></span>
-        <small>可关闭窗口，任务会在后台继续。</small>
+        <small>{progress.done ? "已完成，可关闭窗口。" : progress.failed ? "可查看日志后重新更新。" : "可关闭窗口，任务会在后台继续。"}</small>
       </div>}
       {isUpload && !tracking && <SourcePicker files={files} onChange={(nextFiles) => { setFiles(nextFiles); setError(""); }} compact className="quick-release-source" idleLabel="拖入新版本源码" description="支持 ZIP、多个文件或整个文件夹；确认上传后原源码归档为历史版本。" />}
       {error && <div className="form-error">{error}</div>}
