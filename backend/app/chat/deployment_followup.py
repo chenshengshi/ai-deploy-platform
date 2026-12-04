@@ -67,7 +67,9 @@ def deployment_ai_followup_service(item_id: str, db: Session, user: User):
     evidence_signature = hashlib.sha256(combined_evidence.encode("utf-8", errors="ignore")).hexdigest()[:12]
     # Include both evidence and the diagnosis policy version. A previously
     # cached generic AI answer must not hide a newer deterministic diagnosis.
-    cache_key = f"diagnosis-v2|{item.status.value}|{active['title']}|{item.access_url or '-'}|{live_states}|{data_signature}|{evidence_signature}"
+    # Bump when the diagnosis contract changes so a previously generated
+    # speculative conclusion is never shown as if it followed newer rules.
+    cache_key = f"diagnosis-v3|{item.status.value}|{active['title']}|{item.access_url or '-'}|{live_states}|{data_signature}|{evidence_signature}"
     project_values = environment_values(decrypt(project.env_text_encrypted) or "") if project else {}
     external_mysql_env_error = (
         project_values.get("YUNZHOU_MYSQL_MODE", "managed").lower() == "external"
