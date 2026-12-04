@@ -133,10 +133,13 @@ def set_default_node(item_id: str, db: Session = Depends(get_db), user: User = D
 def node_resources(db: Session = Depends(get_db), _: User = Depends(current_user)):
     """Small real-time host snapshot for the node cards."""
     nodes = db.scalars(select(Node).order_by(Node.created_at)).all()
+    connect_timeout = get_deployment_settings(db).connection_timeout_seconds
 
     def collect(node: Node):
         try:
-            with SSHNode(node) as ssh:
+            # Resource refresh must never leave the console waiting on an
+            # unreachable historical node longer than the configured limit.
+            with SSHNode(node, connect_timeout=connect_timeout) as ssh:
                 command = (
                     "printf '__MEM__\\n'; cat /proc/meminfo; "
                     "printf '__CPU__\\n'; LC_ALL=C top -bn1 2>/dev/null; "

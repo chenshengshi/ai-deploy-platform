@@ -19,10 +19,13 @@ export async function api(path, options = {}) {
   if (options.body && !(options.body instanceof FormData)) headers['Content-Type'] = 'application/json'
   const method = (options.method || 'GET').toUpperCase()
   const attempts = (method === 'GET' || options.retry) ? 3 : 1
+  const timeoutMs = options.timeoutMs ?? (method === 'GET' ? 20000 : 60000)
   let lastError
   for (let attempt = 0; attempt < attempts; attempt++) {
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), timeoutMs)
     try {
-      const response = await fetch(base + path, {credentials: 'same-origin', ...options, headers})
+      const response = await fetch(base + path, {credentials: 'same-origin', ...options, headers, signal: options.signal || controller.signal})
       // A 401 returned by the login endpoint is an ordinary validation error.
       // Only clear the current session when an authenticated request expires.
       if (response.status === 401 && path !== '/auth/login') {
@@ -64,9 +67,14 @@ export async function api(path, options = {}) {
       }
       return response.status === 204 ? null : response.json()
     } catch (error) {
-      lastError = error
-      if (attempt + 1 >= attempts || !(error instanceof TypeError)) throw error
+      const requestError = error?.name === 'AbortError'
+        ? new Error('请求超时，请检查服务器连接后重试')
+        : error
+      lastError = requestError
+      if (attempt + 1 >= attempts || !(requestError instanceof TypeError)) throw requestError
       await new Promise(resolve => setTimeout(resolve, 500 * (attempt + 1)))
+    } finally {
+      clearTimeout(timer)
     }
   }
   throw lastError || new Error('网络暂时不可用')
