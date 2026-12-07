@@ -3815,14 +3815,14 @@ function ProjectDetail({
           analysis={integrationAnalysis || project.source_analysis}
           canEdit={canEdit}
           onUpdate={() => setSourceUpdateProject(project)}
-          onBranchChange={async (gitBranch) => {
+          onSourceChange={async (source) => {
             try {
               const updated = await api(`/projects/${project.id}`, {
                 method: "PATCH",
-                body: JSON.stringify({ git_branch: gitBranch }),
+                body: JSON.stringify(source),
               });
               onUpdated?.(updated);
-              notify?.(`已切换为 ${gitBranch} 分支，请重新获取源码后再发布。`, "success");
+              notify?.("仓库来源已保存；请在需要时重新获取源码。", "success");
             } catch (error) {
               notify?.(error.message, "error");
               throw error;

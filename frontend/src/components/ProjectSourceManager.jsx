@@ -1,6 +1,7 @@
 import { Activity, Check, FolderGit2, GitBranch, LoaderCircle, Pencil, RefreshCw, ShieldCheck, Upload, X } from "lucide-react";
 import React, { useEffect, useState } from "react";
 import { projectSourceState } from "../projectState";
+import { api } from "../api";
 
 function SourceStatus({ analysis }) {
   if (!analysis) return <div className="alert info">尚未生成源码分析结果。</div>;
@@ -21,25 +22,32 @@ function SourceStatus({ analysis }) {
   );
 }
 
-export default function ProjectSourceManager({ project, analysis, canEdit, onUpdate, onBranchChange }) {
+export default function ProjectSourceManager({ project, analysis, canEdit, onUpdate, onSourceChange }) {
   const isGit = project.source_type === "git";
   const gitWorkspace = `/data/yunzhou/builder/projects/${project.slug}/runs`;
   const buildRows = analysis?.build_environment || [];
-  const [editingBranch, setEditingBranch] = useState(false);
-  const [branch, setBranch] = useState(project.git_branch || "main");
+  const [editingSource, setEditingSource] = useState(false);
+  const [credentials, setCredentials] = useState([]);
+  const [source, setSource] = useState({ git_url: project.git_url || "", git_branch: project.git_branch || "main", git_credential_id: project.git_credential_id || "" });
   const [savingBranch, setSavingBranch] = useState(false);
-  useEffect(() => setBranch(project.git_branch || "main"), [project.git_branch]);
-  const cancelBranchEdit = () => {
-    setBranch(project.git_branch || "main");
-    setEditingBranch(false);
+  useEffect(() => {
+    setSource({ git_url: project.git_url || "", git_branch: project.git_branch || "main", git_credential_id: project.git_credential_id || "" });
+  }, [project.git_url, project.git_branch, project.git_credential_id]);
+  const openSourceEdit = async () => {
+    setEditingSource(true);
+    try { setCredentials(await api("/credentials")); } catch { setCredentials([]); }
+  };
+  const cancelSourceEdit = () => {
+    setSource({ git_url: project.git_url || "", git_branch: project.git_branch || "main", git_credential_id: project.git_credential_id || "" });
+    setEditingSource(false);
   };
   const saveBranch = async () => {
-    const nextBranch = branch.trim();
-    if (!nextBranch || savingBranch) return;
+    const nextBranch = source.git_branch.trim();
+    if (!nextBranch || !source.git_url.trim() || savingBranch) return;
     setSavingBranch(true);
     try {
-      await onBranchChange?.(nextBranch);
-      setEditingBranch(false);
+      await onSourceChange?.({ ...source, git_branch: nextBranch, git_credential_id: source.git_credential_id || null });
+      setEditingSource(false);
     } finally {
       setSavingBranch(false);
     }
@@ -51,19 +59,19 @@ export default function ProjectSourceManager({ project, analysis, canEdit, onUpd
         {canEdit && <button className="primary" onClick={onUpdate}><RefreshCw />{isGit ? "拉取更新" : "上传新版本"}</button>}
       </div>
       <SourceStatus analysis={analysis} />
-      <section className={`source-manager-current${isGit ? " is-git" : ""}`}>
+      <section className={`source-manager-current${isGit ? " is-git" : ""}${editingSource ? " editing" : ""}`}>
         <div><small>当前来源</small><b>{isGit ? "Git 仓库" : "平台上传"}</b></div>
-        <div className="source-manager-location"><small>{isGit ? "仓库地址" : "源码目录"}</small><code title={isGit ? project.git_url : project.source_path}>{isGit ? project.git_url || "未配置" : project.source_path || "平台托管源码"}</code>{isGit && <div className={`source-branch${editingBranch ? " editing" : ""}`}>
+        {isGit && editingSource ? <div className="source-edit-form">
+          <label>仓库地址<input value={source.git_url} onChange={(event) => setSource({ ...source, git_url: event.target.value })} placeholder="https://..." /></label>
+          <label>分支<input value={source.git_branch} onChange={(event) => setSource({ ...source, git_branch: event.target.value })} placeholder="main" /></label>
+          <label>访问凭据<select value={source.git_credential_id} onChange={(event) => setSource({ ...source, git_credential_id: event.target.value })}><option value="">无需凭据（公开仓库）</option>{credentials.map((item) => <option key={item.id} value={item.id}>{item.name} · {item.auth_type}</option>)}</select></label>
+          <div><button className="primary" disabled={!source.git_url.trim() || !source.git_branch.trim() || savingBranch} onClick={saveBranch}>{savingBranch ? <LoaderCircle className="spin" /> : <Check />}保存来源</button><button className="ghost" disabled={savingBranch} onClick={cancelSourceEdit}><X />取消</button></div>
+          <small>保存后不会自动拉取；请按需要点击“拉取更新”。</small>
+        </div> : <div className="source-manager-location"><small>{isGit ? "仓库地址" : "源码目录"}</small><code title={isGit ? project.git_url : project.source_path}>{isGit ? project.git_url || "未配置" : project.source_path || "平台托管源码"}</code>{isGit && <div className="source-branch">
           <GitBranch />
-          {editingBranch ? <>
-            <input autoFocus value={branch} maxLength="100" onChange={(event) => setBranch(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") saveBranch(); if (event.key === "Escape") cancelBranchEdit(); }} aria-label="Git 分支" />
-            <button className="icon" title="保存分支" disabled={!branch.trim() || savingBranch} onClick={saveBranch}>{savingBranch ? <LoaderCircle className="spin" /> : <Check />}</button>
-            <button className="icon" title="取消修改" disabled={savingBranch} onClick={cancelBranchEdit}><X /></button>
-          </> : <>
-            <b>{project.git_branch || "默认分支"}</b>
-            {canEdit && <button className="icon source-branch-edit" title="修改 Git 分支" onClick={() => setEditingBranch(true)}><Pencil /></button>}
-          </>}
-        </div>}</div>
+          <b>{project.git_branch || "默认分支"}</b>
+          {canEdit && <button className="icon source-branch-edit" title="编辑仓库地址、分支和凭据" onClick={openSourceEdit}><Pencil /></button>}
+        </div>}</div>}
         {isGit && <div className="source-manager-location"><small>构建临时目录</small><code title={gitWorkspace}>{gitWorkspace}</code><span>拉取、分析和构建完成后自动清理</span></div>}
         <div><small>项目标识</small><b>{project.slug}</b></div>
       </section>

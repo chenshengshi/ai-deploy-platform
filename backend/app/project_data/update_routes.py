@@ -50,8 +50,12 @@ def update_project(item_id: str, body: ProjectUpdate, db: Session = Depends(get_
     for field in ("container_port", "host_port", "load_balance_enabled", "replica_count", "load_balance_strategy", "deployment_mode", "release_strategy", "image_retention_count"):
         if field in fields_set and (field not in {"replica_count", "load_balance_strategy", "deployment_mode", "release_strategy", "image_retention_count"} or getattr(body, field) is not None):
             setattr(item, field, bool(body.load_balance_enabled) if field == "load_balance_enabled" else getattr(body, field))
+    source_changed = False
     if "git_url" in fields_set:
-        item.git_url = body.git_url.strip() if body.git_url else None
+        next_url = body.git_url.strip() if body.git_url else None
+        if item.source_type == SourceType.git and next_url != item.git_url:
+            source_changed = True
+        item.git_url = next_url
     if "git_branch" in fields_set and body.git_branch:
         next_branch = body.git_branch.strip()
         if not next_branch:
@@ -60,13 +64,7 @@ def update_project(item_id: str, body: ProjectUpdate, db: Session = Depends(get_
             # A Git cache and its analysis belong to one branch. Never reuse
             # them after changing branches, even if the previous branch name
             # was only a typo.
-            item.source_path = None
-            item.integration_analysis_json = json.dumps({
-                "status": "source_missing",
-                "phase": "source_missing",
-                "progress": 0,
-                "summary": "Git 分支已修改，请重新拉取并分析源码后再发布。",
-            }, ensure_ascii=False)
+            source_changed = True
         item.git_branch = next_branch
     if "git_credential_id" in fields_set:
         credential_for_user(db, user, body.git_credential_id)
@@ -75,6 +73,14 @@ def update_project(item_id: str, body: ProjectUpdate, db: Session = Depends(get_
         for repository in body.git_repositories:
             credential_for_user(db, user, repository.credential_id)
         item.git_repositories_json = json.dumps([row.model_dump() for row in body.git_repositories], ensure_ascii=False)
+    if source_changed:
+        item.source_path = None
+        item.integration_analysis_json = json.dumps({
+            "status": "source_missing",
+            "phase": "source_missing",
+            "progress": 0,
+            "summary": "Git 来源已修改，请重新拉取并分析源码后再发布。",
+        }, ensure_ascii=False)
     db.flush()
     if body.domain is not None and item.domain != old_domain:
         deployment = db.scalar(select(Deployment).where(Deployment.project_id == item.id, Deployment.status == DeployStatus.success, Deployment.host_port.is_not(None)).order_by(desc(Deployment.created_at)).limit(1))
