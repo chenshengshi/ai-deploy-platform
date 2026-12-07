@@ -8,7 +8,6 @@ import shutil
 import tempfile
 from pathlib import Path
 from types import SimpleNamespace
-from urllib.parse import quote, urlsplit, urlunsplit
 
 from git import Repo
 
@@ -105,14 +104,28 @@ def stage_source(project: Project, db, workspace_key: str | None = None) -> tupl
     url, branch, requested_path = git_source_location(project.git_url, project.git_branch)
     safe_url = url
     env = None
+    askpass_path = None
     credential = db.get(GitCredential, project.git_credential_id) if project.git_credential_id else None
     if credential:
         secret = decrypt(credential.secret_encrypted) or ""
         if credential.auth_type in ("token", "password") and url.startswith(("http://", "https://")):
-            parts = urlsplit(url)
-            username = quote(credential.username or "oauth2", safe="")
-            auth = f"{username}:{quote(secret, safe='')}@{parts.netloc}"
-            url = urlunsplit((parts.scheme, auth, parts.path, parts.query, parts.fragment))
+            # Never insert HTTP credentials into the clone URL.  GitPython
+            # invokes git as a subprocess, so an authenticated URL would be
+            # visible through ``ps`` for slow clones.  GIT_ASKPASS keeps the
+            # public remote URL intact and gives git the credentials only via
+            # the child process environment.
+            askpass_path = Path(temp).parent / f"askpass-{project.id}"
+            askpass_path.write_text(
+                "#!/bin/sh\ncase \"$1\" in\n  *Username*) printf '%s' \"$YUNZHOU_GIT_USERNAME\" ;;\n  *) printf '%s' \"$YUNZHOU_GIT_PASSWORD\" ;;\nesac\n",
+                encoding="utf-8",
+            )
+            askpass_path.chmod(0o700)
+            env = {
+                "GIT_ASKPASS": str(askpass_path),
+                "GIT_TERMINAL_PROMPT": "0",
+                "YUNZHOU_GIT_USERNAME": credential.username or "oauth2",
+                "YUNZHOU_GIT_PASSWORD": secret,
+            }
         elif credential.auth_type == "ssh_key":
             key_path = Path(temp).parent / f"key-{project.id}"
             key_path.write_text(secret)
@@ -147,8 +160,9 @@ def stage_source(project: Project, db, workspace_key: str | None = None) -> tupl
         if value:
             os.environ[key] = value
     if env:
-        old_env["GIT_SSH_COMMAND"] = os.environ.get("GIT_SSH_COMMAND")
-        os.environ.update(env)
+        for key, value in env.items():
+            old_env[key] = os.environ.get(key)
+            os.environ[key] = value
     key_path = locals().get("key_path")
     try:
         # Git clone/fetch can take minutes.  All database-backed information
@@ -168,7 +182,7 @@ def stage_source(project: Project, db, workspace_key: str | None = None) -> tupl
             if not (checkout / ".git").exists():
                 shutil.rmtree(checkout, ignore_errors=True)
                 repo = Repo.clone_from(
-                    url, str(checkout), branch=branch or None, depth=1, single_branch=True,
+                    safe_url, str(checkout), branch=branch or None, depth=1, single_branch=True,
                 )
                 fetch_branch = branch or repo.active_branch.name
                 repo.git.config("yunzhou.remoteBranch", fetch_branch)
@@ -177,7 +191,6 @@ def stage_source(project: Project, db, workspace_key: str | None = None) -> tupl
             else:
                 repo = Repo(str(checkout))
                 origin = repo.remote("origin")
-                origin.set_url(url)
                 try:
                     try:
                         saved_branch = repo.git.config("--get", "yunzhou.remoteBranch").strip()
@@ -212,6 +225,8 @@ def stage_source(project: Project, db, workspace_key: str | None = None) -> tupl
                 os.environ[key] = value
         if key_path:
             Path(key_path).unlink(missing_ok=True)
+        if askpass_path:
+            Path(askpass_path).unlink(missing_ok=True)
     if requested_path and getattr(project, "strict_source_path", False):
         source_root = (Path(temp) / requested_path).resolve()
         try:
