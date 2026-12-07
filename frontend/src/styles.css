@@ -1602,14 +1602,9 @@ tbody tr:last-child td {
   box-shadow: 0 1px 4px #19213b12;
 }
 .chat-session-list {
-  max-height: none;
-  overflow: visible;
-  scrollbar-width: thin;
-  padding-right: 0;
-}
-.chat-session-list.expanded {
-  max-height: min(42vh, 360px);
+  max-height: min(46vh, 460px);
   overflow: auto;
+  scrollbar-width: thin;
   scrollbar-gutter: stable;
   padding-right: 8px;
 }

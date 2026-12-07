@@ -1009,7 +1009,6 @@ function Chat() {
     [sessionId, setSessionId] = useState(null),
     [forceNewSession, setForceNewSession] = useState(false),
     [showArchived, setShowArchived] = useState(false),
-    [sessionsExpanded, setSessionsExpanded] = useState(false),
     [sessionBusy, setSessionBusy] = useState(false),
     [cleanupOpen, setCleanupOpen] = useState(false),
     [deleteTarget, setDeleteTarget] = useState(null),
@@ -1348,7 +1347,6 @@ function Chat() {
   };
   const changeArchiveView = (value) => {
     setShowArchived(value);
-    setSessionsExpanded(false);
     setSessionBusy(true);
     api(`/chat/sessions?archived=${value}`).then(setSessions).finally(() => setSessionBusy(false));
   };
@@ -1584,10 +1582,10 @@ function Chat() {
             <button className={!showArchived ? "active" : ""} onClick={() => changeArchiveView(false)}>最近</button>
             <button className={showArchived ? "active" : ""} onClick={() => changeArchiveView(true)}>已归档</button>
           </div>
-          <div className={`chat-session-list ${sessionsExpanded ? "expanded" : ""}`}>
+          <div className="chat-session-list">
             {sessionBusy && <div className="chat-session-empty"><LoaderCircle className="spin" /> 正在读取...</div>}
             {!sessionBusy && !sessions.length && <div className="chat-session-empty">{showArchived ? "没有已归档对话" : "还没有保存的对话"}</div>}
-            {!sessionBusy && (sessionsExpanded ? sessions : sessions.slice(0, 5)).map((item) => (
+            {!sessionBusy && sessions.map((item) => (
               <div className={`chat-session-item ${sessionId === item.id ? "active" : ""}`} key={item.id}>
                 <button className="chat-session-open" onClick={() => openSession(item.id)}>
                   <b>{item.title}</b>
@@ -1613,11 +1611,6 @@ function Chat() {
               </div>
             ))}
           </div>
-          {!sessionBusy && sessions.length > 5 && (
-            <button className="chat-session-expand" onClick={() => setSessionsExpanded((value) => !value)}>
-              {sessionsExpanded ? "收起对话" : `展开全部（${sessions.length}）`}
-            </button>
-          )}
           {showArchived && (
             <div className="chat-history-tools">
               <button className="ghost danger-text" disabled={!sessions.length} onClick={() => setCleanupOpen(true)}><Trash2 />清理归档</button>
