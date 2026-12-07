@@ -142,10 +142,12 @@ def test_git_connection(body: GitConnectionTest, db: Session = Depends(get_db), 
     try:
         branch = url_branch
         # TFS may keep ``ls-remote --heads`` open while enumerating the entire
-        # collection.  A shallow, no-checkout clone exercises the same route
-        # as the real source staging job and checks one requested branch only.
+        # collection.  A shallow clone exercises the same route as the real
+        # source staging job and checks one requested branch only.  Do not use
+        # ``--no-checkout`` here: some TFS HTTP servers leave that transfer
+        # open, while the ordinary shallow clone completes normally.
         with tempfile.TemporaryDirectory(prefix="yunzhou-git-test-") as directory:
-            command = ["git", "clone", "--quiet", "--depth=1", "--single-branch", "--no-checkout"]
+            command = ["git", "clone", "--depth=1", "--single-branch"]
             if branch:
                 command.extend(["--branch", branch])
             command.extend([url, directory])
