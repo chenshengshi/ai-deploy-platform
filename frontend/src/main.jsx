@@ -1021,7 +1021,7 @@ function Chat() {
       },
     ]),
     [intent, setIntent] = useState(null);
-  const messagesEndRef = useRef(null), textareaRef = useRef(null), answerAbortRef = useRef(null), autoDiagnosisRef = useRef(new Set()), messagesRef = useRef(messages), workflowRegistrationRef = useRef(new Map());
+  const messagesEndRef = useRef(null), textareaRef = useRef(null), answerAbortRef = useRef(null), autoDiagnosisRef = useRef(new Set()), messagesRef = useRef(messages), workflowRegistrationRef = useRef(new Map()), sessionLoadRef = useRef(0), conversationEpochRef = useRef(0), initialSessionRestoreRef = useRef(false);
   useEffect(() => { messagesRef.current = messages; }, [messages]);
   useEffect(() => {
     requestAnimationFrame(() => messagesEndRef.current?.scrollIntoView({ block: "end", behavior: "smooth" }));
@@ -1274,6 +1274,11 @@ function Chat() {
     return () => { stopped = true; };
   }, []);
   const newConversation = () => {
+    // A session request or answer can finish after the user presses “new
+    // conversation”.  Invalidate those stale callbacks so their session never
+    // replaces this freshly created conversation.
+    conversationEpochRef.current += 1;
+    sessionLoadRef.current += 1;
     setSessionId(null);
     setForceNewSession(true);
     setMessages([{ who: "ai", text: greeting }]);
@@ -1283,9 +1288,11 @@ function Chat() {
     setAiConfig(defaultAiConfig);
   };
   const openSession = async (id) => {
+    const loadId = ++sessionLoadRef.current;
     setSessionBusy(true);
     try {
       const data = await api(`/chat/sessions/${id}/messages`);
+      if (loadId !== sessionLoadRef.current) return;
       setSessionId(id);
       setProject(data.session.project_id || "");
       setNode(data.session.node_id || "");
@@ -1319,9 +1326,17 @@ function Chat() {
         };
       }));
     } finally {
-      setSessionBusy(false);
+      if (loadId === sessionLoadRef.current) setSessionBusy(false);
     }
   };
+  useEffect(() => {
+    // A browser refresh must restore the latest conversation from the API,
+    // rather than leave the user with only the messages generated after this
+    // page was opened.  "New conversation" deliberately opts out.
+    if (showArchived || initialSessionRestoreRef.current || sessionId || forceNewSession || !sessions.length) return;
+    initialSessionRestoreRef.current = true;
+    openSession(sessions[0].id).catch(() => { initialSessionRestoreRef.current = false; });
+  }, [showArchived, sessions, sessionId, forceNewSession]);
   const archiveSession = async (id) => {
     if (!id) return;
     await api(`/chat/sessions/${id}/archive`, { method: "POST" });
@@ -1366,6 +1381,8 @@ function Chat() {
   const send = async (messageOverride = null, intentOverride = intent) => {
     const msg = String(messageOverride ?? text).trim();
     if (!msg || busy) return;
+    const conversationEpoch = conversationEpochRef.current;
+    const requestedSessionId = sessionId;
     const controller = new AbortController();
     answerAbortRef.current = controller;
     setText("");
@@ -1389,6 +1406,12 @@ function Chat() {
           })),
         }),
       });
+      // Do not let an in-flight reply from an older conversation append to a
+      // conversation the user has already replaced with “new conversation”.
+      if (conversationEpoch !== conversationEpochRef.current) {
+        loadSessions();
+        return;
+      }
       if (r.project_id) setProject(r.project_id);
       if (r.node_id) setNode(r.node_id);
       if (r.session_id) setSessionId(r.session_id);
@@ -1398,7 +1421,7 @@ function Chat() {
       // reload.  The model already receives its history, but the browser used
       // to show only messages created since this page was opened.  Hydrate the
       // complete session once so scrolling upward exposes the older messages.
-      if (r.session_id && r.session_id !== sessionId) {
+      if (r.session_id && r.session_id !== requestedSessionId) {
         await openSession(r.session_id);
         loadSessions();
         return;
@@ -1437,6 +1460,10 @@ function Chat() {
       setBusy(false);
       requestAnimationFrame(() => textareaRef.current?.focus());
     }
+  };
+  const sessionTitle = (value) => {
+    const title = typeof value === "string" ? value.trim() : "";
+    return title && title !== "[object Object]" ? title : "历史对话";
   };
   const stopAnswer = () => answerAbortRef.current?.abort();
   const openDeployment = async (id) => {
@@ -1498,6 +1525,7 @@ function Chat() {
     <>
       <div className="chat-layout">
         <div className="chat-main">
+          {sessionId && <div className="chat-history-loaded">当前对话已加载 {messages.length} 条消息</div>}
           <div className="chat-messages">
             {messages.map((m, i) => (
               <div
@@ -1597,7 +1625,7 @@ function Chat() {
             {!sessionBusy && sessions.map((item) => (
               <div className={`chat-session-item ${sessionId === item.id ? "active" : ""}`} key={item.id}>
                 <button className="chat-session-open" onClick={() => openSession(item.id)}>
-                  <b>{item.title}</b>
+                  <b>{sessionTitle(item.title)}</b>
                   <span>{item.project_name} · {item.message_count} 条</span>
                 </button>
                 {item.has_active_task
