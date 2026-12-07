@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
-from sqlalchemy import desc, select
+from sqlalchemy import desc, func, select
 from sqlalchemy.orm import Session
 
 from .archive_utils import safe_extract_zip
@@ -70,12 +70,21 @@ def list_projects(db: Session = Depends(get_db), user: User = Depends(current_us
 @router.post("/api/projects", response_model=ProjectOut)
 def create_project(body: ProjectCreate, db: Session = Depends(get_db), user: User = Depends(require(Role.admin, Role.deployer))):
     require_upload_node(db)
+    normalized_name = body.name.strip()
+    if not normalized_name:
+        raise HTTPException(400, "项目名称不能为空")
+    duplicate = db.scalar(
+        select(Project.id).where(func.lower(Project.name) == normalized_name.casefold())
+    )
+    if duplicate:
+        raise HTTPException(409, "项目名称已存在，请直接在原项目中更新源码或使用不同名称")
     if db.scalar(select(Project).where(Project.slug == body.slug)):
         raise HTTPException(409, "项目标识已存在")
     credential_for_user(db, user, body.git_credential_id)
     for repository in body.git_repositories:
         credential_for_user(db, user, repository.credential_id)
     data = body.model_dump(exclude={"env_text", "git_repositories"})
+    data["name"] = normalized_name
     repositories = [row.model_dump() for row in body.git_repositories]
     item = Project(
         **data,

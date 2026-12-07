@@ -10,6 +10,12 @@ const sourcePhaseText = {
 
 export function projectSourceState(project) {
   const analysis = project?.source_analysis || {};
+  // A restored upload record can retain an old "completed" analysis while
+  // its local source archive was intentionally not restored.  Never let that
+  // stale analysis make the project appear deployable.
+  if (project?.source_type === "upload" && !project?.source_path) {
+    return { ...analysis, phase: "source_missing", label: sourcePhaseText.source_missing };
+  }
   const phase = analysis.phase || analysis.status || "ready";
   const label = analysis.deployment_kind === "image" && phase === "completed"
     ? "镜像已就绪"
