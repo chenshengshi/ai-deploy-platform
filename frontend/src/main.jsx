@@ -2145,9 +2145,7 @@ function ProjectModal({ onClose, onDone, onBackground, onWorkflowStart, onProgre
       username: "",
       secret: "",
     }),
-    [credentialBusy, setCredentialBusy] = useState(false),
-    [gitTesting, setGitTesting] = useState(false),
-    [gitTest, setGitTest] = useState(null);
+    [credentialBusy, setCredentialBusy] = useState(false);
   useEffect(() => {
     Promise.all([api("/credentials").catch(() => []), api("/nodes")]).then(
       ([c, n]) => {
@@ -2193,27 +2191,6 @@ function ProjectModal({ onClose, onDone, onBackground, onWorkflowStart, onProgre
     ...current,
     git_repositories: current.git_repositories.filter((_, rowIndex) => rowIndex !== index),
   }));
-  const testGit = async () => {
-    setGitTesting(true);
-    setGitTest(null);
-    setErr("");
-    try {
-      const result = await api("/credentials/test-git", {
-        method: "POST",
-        body: JSON.stringify({
-          git_url: form.git_url,
-          git_branch: form.git_branch || "main",
-          credential_id: form.git_credential_id || null,
-        }),
-      });
-      setGitTest(result);
-      notify?.(result.message);
-    } catch (e) {
-      setErr(e.message);
-    } finally {
-      setGitTesting(false);
-    }
-  };
   const saveCredential = async () => {
     setCredentialBusy(true);
     setErr("");
@@ -2272,23 +2249,6 @@ function ProjectModal({ onClose, onDone, onBackground, onWorkflowStart, onProgre
     setErr("");
     setProcessingStage("正在创建项目并上传源码…");
     try {
-      if (form.source_type === "git") {
-        // A project creation immediately queues source analysis.  Validate
-        // the exact repository/branch first, so a private repository without
-        // credentials or a typo such as main vs master never becomes a
-        // misleading "AI 分析失败" project card.
-        setProcessingStage("正在检测 Git 仓库、凭据和分支…");
-        const gitCheck = await api("/credentials/test-git", {
-          method: "POST",
-          body: JSON.stringify({
-            git_url: form.git_url,
-            git_branch: form.git_branch || "main",
-            credential_id: form.git_credential_id || null,
-          }),
-        });
-        setGitTest(gitCheck);
-        if (!gitCheck.ok) throw new Error(gitCheck.message || "Git 仓库检测未通过");
-      }
       const name = form.name || "新项目",
         slug = candidateSlug;
       const body = {
@@ -2474,7 +2434,6 @@ function ProjectModal({ onClose, onDone, onBackground, onWorkflowStart, onProgre
                   value={form.git_credential_id}
                   onChange={(e) => {
                     set("git_credential_id", e.target.value);
-                    setGitTest(null);
                     setShowPrivate(false);
                   }}
                 >
@@ -2492,32 +2451,8 @@ function ProjectModal({ onClose, onDone, onBackground, onWorkflowStart, onProgre
                   <KeyRound />
                   添加私有仓库凭据
                 </button>
-                <button
-                  className="ghost"
-                  disabled={gitTesting || !form.git_url || !form.git_branch}
-                  onClick={testGit}
-                >
-                  {gitTesting ? (
-                    <LoaderCircle className="spin" />
-                  ) : (
-                    <Activity />
-                  )}
-                  测试连接
-                </button>
               </div>
-              {gitTest && (
-                <div className={`route-result${gitTest.pending ? " pending" : ""}`}>
-                  <div>
-                    <b>{gitTest.message}</b>
-                    <span>
-                      {gitTest.branch} · {gitTest.revision || "已读取仓库"} ·
-                      项目目录 {gitTest.source_path || "/（仓库根目录）"} ·{" "}
-                      {gitTest.network_route}
-                    </span>
-                  </div>
-                  {gitTest.pending ? <LoaderCircle className="spin" /> : <ShieldCheck />}
-                </div>
-              )}
+              <small>公开仓库无需凭据；私有仓库选择凭据后直接保存，平台会在后台拉取并分析。</small>
             </Field>
             {showPrivate && (
               <Modal title="添加 Git 凭据" onClose={() => setShowPrivate(false)}>
