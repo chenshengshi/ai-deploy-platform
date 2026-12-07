@@ -1279,6 +1279,13 @@ function Chat() {
     // replaces this freshly created conversation.
     conversationEpochRef.current += 1;
     sessionLoadRef.current += 1;
+    // The request belongs to the old conversation.  Abort it before clearing
+    // the screen so its loading indicator (or a late error) cannot leak into
+    // the new conversation.
+    answerAbortRef.current?.abort();
+    answerAbortRef.current = null;
+    setBusy(false);
+    setAiElapsed(0);
     setSessionId(null);
     setForceNewSession(true);
     setMessages([{ who: "ai", text: greeting }]);
@@ -1450,15 +1457,18 @@ function Chat() {
       ]);
       loadSessions();
     } catch (e) {
+      if (conversationEpoch !== conversationEpochRef.current) return;
       setMessages((x) => [...x, {
         who: "ai",
         text: e.name === "AbortError" ? "已停止本次回答。" : e.message,
         error: e.name !== "AbortError",
       }]);
     } finally {
-      answerAbortRef.current = null;
-      setBusy(false);
-      requestAnimationFrame(() => textareaRef.current?.focus());
+      if (conversationEpoch === conversationEpochRef.current) {
+        answerAbortRef.current = null;
+        setBusy(false);
+        requestAnimationFrame(() => textareaRef.current?.focus());
+      }
     }
   };
   const sessionTitle = (value) => {
