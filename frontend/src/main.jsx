@@ -1394,6 +1394,15 @@ function Chat() {
       if (r.session_id) setSessionId(r.session_id);
       setForceNewSession(false);
       setIntent(r.intent || null);
+      // A request may resume an existing server-side conversation after a
+      // reload.  The model already receives its history, but the browser used
+      // to show only messages created since this page was opened.  Hydrate the
+      // complete session once so scrolling upward exposes the older messages.
+      if (r.session_id && r.session_id !== sessionId) {
+        await openSession(r.session_id);
+        loadSessions();
+        return;
+      }
       const responseProjectId = r.project_id || project;
       const tracksDeployment = Boolean(
         r.deployment_id
