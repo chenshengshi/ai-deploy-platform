@@ -1007,6 +1007,7 @@ function Chat() {
     [showUpload, setShowUpload] = useState(false),
     [sessions, setSessions] = useState([]),
     [sessionId, setSessionId] = useState(null),
+    [pendingReplySessionId, setPendingReplySessionId] = useState(null),
     [forceNewSession, setForceNewSession] = useState(false),
     [showArchived, setShowArchived] = useState(false),
     [sessionBusy, setSessionBusy] = useState(false),
@@ -1022,7 +1023,7 @@ function Chat() {
     ]),
     [intent, setIntent] = useState(null);
   const messagesEndRef = useRef(null), textareaRef = useRef(null), answerAbortRef = useRef(null), autoDiagnosisRef = useRef(new Set()), messagesRef = useRef(messages), workflowRegistrationRef = useRef(new Map()), sessionLoadRef = useRef(0), conversationEpochRef = useRef(0), initialSessionRestoreRef = useRef(false), selectedSessionRef = useRef(sessionId), activeRequestSessionRef = useRef(null);
-  const currentSessionBusy = busy && activeRequestSessionRef.current === sessionId;
+  const currentSessionBusy = busy && pendingReplySessionId === sessionId;
   useEffect(() => { messagesRef.current = messages; }, [messages]);
   useEffect(() => { selectedSessionRef.current = sessionId; }, [sessionId]);
   useEffect(() => {
@@ -1287,6 +1288,7 @@ function Chat() {
     answerAbortRef.current?.abort();
     answerAbortRef.current = null;
     activeRequestSessionRef.current = null;
+    setPendingReplySessionId(null);
     setBusy(false);
     setAiElapsed(0);
     setSessionId(null);
@@ -1399,6 +1401,7 @@ function Chat() {
     const controller = new AbortController();
     answerAbortRef.current = controller;
     activeRequestSessionRef.current = requestedSessionId;
+    setPendingReplySessionId(requestedSessionId);
     const requestIsVisible = () => (
       conversationEpoch === conversationEpochRef.current
       && selectedSessionRef.current === requestedSessionId
@@ -1479,6 +1482,7 @@ function Chat() {
       if (answerAbortRef.current === controller) {
         answerAbortRef.current = null;
         activeRequestSessionRef.current = null;
+        setPendingReplySessionId(null);
         setBusy(false);
         if (requestIsVisible()) requestAnimationFrame(() => textareaRef.current?.focus());
       }
@@ -1652,15 +1656,20 @@ function Chat() {
             {!sessionBusy && !sessions.length && <div className="chat-session-empty">{showArchived ? "没有已归档对话" : "还没有保存的对话"}</div>}
             {!sessionBusy && sessions.map((item) => (
               <div className={`chat-session-item ${sessionId === item.id ? "active" : ""}`} key={item.id}>
+                {(() => {
+                  const sessionResponding = busy && pendingReplySessionId === item.id;
+                  const sessionBusy = item.has_active_task || sessionResponding;
+                  const busyLabel = sessionResponding ? "AI 正在回答" : (item.active_task_label || "正在处理");
+                  return <>
                 <button className="chat-session-open" onClick={() => openSession(item.id)}>
                   <b>{sessionTitle(item.title)}</b>
                   <span>{item.project_name} · {item.message_count} 条</span>
                 </button>
-                {item.has_active_task
+                {sessionBusy
                   && <span
                     className="chat-session-running"
-                    title={item.active_task_label || "正在处理"}
-                    aria-label={item.active_task_label || "正在处理"}
+                    title={busyLabel}
+                    aria-label={busyLabel}
                     role="status"
                   />}
                 <div className="chat-session-actions">
@@ -1668,11 +1677,13 @@ function Chat() {
                     ? <button title="恢复到最近" onClick={() => restoreSession(item.id)}><RefreshCw /></button>
                     : <button title="归档" onClick={() => archiveSession(item.id)}><FileArchive /></button>}
                   <button
-                    title={item.has_active_task ? "任务执行中，暂时不能删除" : "永久删除"}
-                    disabled={item.has_active_task}
+                    title={sessionBusy ? `${busyLabel}，暂时不能删除` : "永久删除"}
+                    disabled={sessionBusy}
                     onClick={() => setDeleteTarget(item)}
                   ><Trash2 /></button>
                 </div>
+                  </>;
+                })()}
               </div>
             ))}
           </div>
