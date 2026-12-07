@@ -38,9 +38,22 @@ def credential_for_user(db: Session, user: User, credential_id: str | None) -> G
 def validate_project_credentials(db: Session, user: User, project: Project) -> None:
     if project.source_type != SourceType.git:
         return
-    credential_for_user(db, user, project.git_credential_id)
+    def credential_for_project(credential_id: str | None) -> None:
+        if not credential_id:
+            return
+        item = db.get(GitCredential, credential_id)
+        if not item:
+            raise HTTPException(404, "项目绑定的 Git 凭据不存在")
+        # An administrator may bind a centrally managed credential to a
+        # project owned by another deployer.  That owner may then trigger
+        # source pulls/releases for this project, but the credential remains
+        # write-only and is never returned by any API.
+        if user.role != Role.admin and item.owner_id != user.id and project.owner_id != user.id:
+            raise HTTPException(404, "Git 凭据不存在或不属于当前用户")
+
+    credential_for_project(project.git_credential_id)
     for repository in project.git_repositories:
-        credential_for_user(db, user, repository.get("credential_id"))
+        credential_for_project(repository.get("credential_id"))
 
 
 @router.get("/api/credentials", response_model=list[CredentialOut])
