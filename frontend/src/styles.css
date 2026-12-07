@@ -1609,7 +1609,9 @@ tbody tr:last-child td {
   box-shadow: 0 1px 4px #19213b12;
 }
 .chat-session-list {
-  max-height: min(46vh, 460px);
+  /* Keep the sidebar compact: five conversation rows are visible by default;
+     older conversations remain available through this list's own scrollbar. */
+  max-height: 230px;
   overflow: auto;
   scrollbar-width: thin;
   scrollbar-gutter: stable;
