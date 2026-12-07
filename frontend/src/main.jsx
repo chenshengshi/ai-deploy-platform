@@ -1021,8 +1021,10 @@ function Chat() {
       },
     ]),
     [intent, setIntent] = useState(null);
-  const messagesEndRef = useRef(null), textareaRef = useRef(null), answerAbortRef = useRef(null), autoDiagnosisRef = useRef(new Set()), messagesRef = useRef(messages), workflowRegistrationRef = useRef(new Map()), sessionLoadRef = useRef(0), conversationEpochRef = useRef(0), initialSessionRestoreRef = useRef(false);
+  const messagesEndRef = useRef(null), textareaRef = useRef(null), answerAbortRef = useRef(null), autoDiagnosisRef = useRef(new Set()), messagesRef = useRef(messages), workflowRegistrationRef = useRef(new Map()), sessionLoadRef = useRef(0), conversationEpochRef = useRef(0), initialSessionRestoreRef = useRef(false), selectedSessionRef = useRef(sessionId), activeRequestSessionRef = useRef(null);
+  const currentSessionBusy = busy && activeRequestSessionRef.current === sessionId;
   useEffect(() => { messagesRef.current = messages; }, [messages]);
+  useEffect(() => { selectedSessionRef.current = sessionId; }, [sessionId]);
   useEffect(() => {
     requestAnimationFrame(() => messagesEndRef.current?.scrollIntoView({ block: "end", behavior: "smooth" }));
   }, [messages, busy, sessionId]);
@@ -1284,6 +1286,7 @@ function Chat() {
     // the new conversation.
     answerAbortRef.current?.abort();
     answerAbortRef.current = null;
+    activeRequestSessionRef.current = null;
     setBusy(false);
     setAiElapsed(0);
     setSessionId(null);
@@ -1296,6 +1299,9 @@ function Chat() {
   };
   const openSession = async (id) => {
     const loadId = ++sessionLoadRef.current;
+    // Switch the request target immediately, before the message request
+    // finishes.  A late answer from the prior session must not render here.
+    selectedSessionRef.current = id;
     setSessionBusy(true);
     try {
       const data = await api(`/chat/sessions/${id}/messages`);
@@ -1392,6 +1398,11 @@ function Chat() {
     const requestedSessionId = sessionId;
     const controller = new AbortController();
     answerAbortRef.current = controller;
+    activeRequestSessionRef.current = requestedSessionId;
+    const requestIsVisible = () => (
+      conversationEpoch === conversationEpochRef.current
+      && selectedSessionRef.current === requestedSessionId
+    );
     setText("");
     setMessages((x) => [...x, { who: "user", text: msg, createdAt: new Date().toISOString() }]);
     setBusy(true);
@@ -1413,9 +1424,10 @@ function Chat() {
           })),
         }),
       });
-      // Do not let an in-flight reply from an older conversation append to a
-      // conversation the user has already replaced with “new conversation”.
-      if (conversationEpoch !== conversationEpochRef.current) {
+      // The API persists both sides of the exchange.  When the user changed
+      // sessions while it was answering, refresh the sidebar but never append
+      // this answer, intent, or loading state into the newly visible session.
+      if (!requestIsVisible()) {
         loadSessions();
         return;
       }
@@ -1457,17 +1469,18 @@ function Chat() {
       ]);
       loadSessions();
     } catch (e) {
-      if (conversationEpoch !== conversationEpochRef.current) return;
+      if (!requestIsVisible()) return;
       setMessages((x) => [...x, {
         who: "ai",
         text: e.name === "AbortError" ? "已停止本次回答。" : e.message,
         error: e.name !== "AbortError",
       }]);
     } finally {
-      if (conversationEpoch === conversationEpochRef.current) {
+      if (answerAbortRef.current === controller) {
         answerAbortRef.current = null;
+        activeRequestSessionRef.current = null;
         setBusy(false);
-        requestAnimationFrame(() => textareaRef.current?.focus());
+        if (requestIsVisible()) requestAnimationFrame(() => textareaRef.current?.focus());
       }
     }
   };
@@ -1585,7 +1598,7 @@ function Chat() {
                 </div>}
               </div>
             ))}
-            {busy && (
+            {currentSessionBusy && (
               <div className="message ai">
                 <div className="avatar">
                   <Bot />
@@ -1614,8 +1627,13 @@ function Chat() {
                 }
               }}
             />
-            <button className={`primary ${busy ? "is-stop" : ""}`} disabled={!busy && !text.trim()} title={busy ? "停止回答" : "发送"} onClick={busy ? stopAnswer : () => send()}>
-              {busy ? <Square /> : <ArrowUp />}
+            <button
+              className={`primary ${currentSessionBusy ? "is-stop" : ""}`}
+              disabled={busy ? !currentSessionBusy : !text.trim()}
+              title={currentSessionBusy ? "停止回答" : busy ? "其他会话正在回答" : "发送"}
+              onClick={currentSessionBusy ? stopAnswer : () => send()}
+            >
+              {currentSessionBusy ? <Square /> : <ArrowUp />}
             </button>
             <small>AI 只能调用受控发布动作，不会执行任意服务器命令</small>
           </div>
