@@ -151,7 +151,7 @@ def test_git_connection(body: GitConnectionTest, db: Session = Depends(get_db), 
             if branch:
                 command.extend(["--branch", branch])
             command.extend([url, directory])
-            result = subprocess.run(command, capture_output=True, text=True, timeout=60, env=env)
+            result = subprocess.run(command, capture_output=True, text=True, timeout=20, env=env)
             revision = ""
             if not result.returncode:
                 revision_result = subprocess.run(
@@ -168,7 +168,19 @@ def test_git_connection(body: GitConnectionTest, db: Session = Depends(get_db), 
             raise HTTPException(502, "Git 仓库连接失败，请检查地址、凭据和网络")
         return {"ok": True, "message": "仓库连接和凭据验证通过", "branch": branch or "全部分支", "revision": revision, "network_route": route, "source_path": ("/" + source_path) if source_path else "/（仓库根目录）"}
     except subprocess.TimeoutExpired:
-        raise HTTPException(504, "Git 仓库连接超时，请检查网络或代理配置")
+        # TFS can serialize concurrent clone requests.  Do not turn a slow
+        # server into a misleading credentials/network error: project
+        # creation may continue and the durable analysis worker will perform
+        # the authoritative pull without keeping this dialog spinning.
+        return {
+            "ok": True,
+            "pending": True,
+            "message": "TFS 响应较慢，已允许保存；后台会继续拉取并核验该分支。",
+            "branch": body.git_branch or "待后台确认",
+            "revision": None,
+            "network_route": route,
+            "source_path": ("/" + source_path) if source_path else "/（仓库根目录）",
+        }
     finally:
         if key_path:
             Path(key_path).unlink(missing_ok=True)

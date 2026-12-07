@@ -2506,7 +2506,7 @@ function ProjectModal({ onClose, onDone, onBackground, onWorkflowStart, onProgre
                 </button>
               </div>
               {gitTest && (
-                <div className="route-result">
+                <div className={`route-result${gitTest.pending ? " pending" : ""}`}>
                   <div>
                     <b>{gitTest.message}</b>
                     <span>
@@ -2515,7 +2515,7 @@ function ProjectModal({ onClose, onDone, onBackground, onWorkflowStart, onProgre
                       {gitTest.network_route}
                     </span>
                   </div>
-                  <ShieldCheck />
+                  {gitTest.pending ? <LoaderCircle className="spin" /> : <ShieldCheck />}
                 </div>
               )}
             </Field>
