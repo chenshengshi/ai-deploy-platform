@@ -39,6 +39,7 @@ from .build_context import (
     source_manifests,
     validate_runtime_only_dockerfiles,
 )
+from .build_capabilities import build_capability
 from .build_profiles import compatible_node_image
 from .compose_plan import compose_service_mapping as _compose_service_mapping
 from .execution_log import ANSI_RE, log, tracked_run
@@ -249,6 +250,25 @@ def central_build_and_distribute(
         generated_dockerfiles = [
             path for path in source_root.rglob(".yunzhou*.Dockerfile") if path.is_file()
         ]
+        # Learn deterministic cache facts from the platform Dockerfile that is
+        # actually staged for this release.  A later release may skip the
+        # duplicate helper build only when the exact build inputs are unchanged
+        # and the Dockerfile itself keeps the dependency layer reusable.
+        capability_file = next((item for item in generated_dockerfiles if item.name == Path(build_file).name), None)
+        if capability_file is None and generated_dockerfiles:
+            capability_file = generated_dockerfiles[0]
+        current_capability = build_capability(source_root, capability_file) if capability_file else None
+        previous_capability = (project.source_analysis or {}).get("build_capability") or {}
+        reusable_docker_cache = bool(
+            current_capability
+            and previous_capability.get("fingerprint") == current_capability["fingerprint"]
+            and previous_capability.get("mode") == "docker_layer_reusable"
+        )
+        if current_capability:
+            if reusable_docker_cache:
+                log(deployment.id, "[构建能力] 已验证：" + current_capability["summary"] + "；本次直接复用 Docker 构建缓存，跳过通用 Node 预构建。\n")
+            else:
+                log(deployment.id, "[构建能力] " + current_capability["summary"] + "。首次或构建关键文件已变化，本次将完成验证。\n")
         # When a repository contains both the real frontend and an auxiliary
         # documentation/demo site, building every package.json lets the first
         # completed dist directory claim the frontend image.  The generated
@@ -722,6 +742,10 @@ def central_build_and_distribute(
             # Runtime-only Node services install once in their final Docker
             # build. Do not run a separate dependency warm-up first.
             if not build_script:
+                continue
+            if reusable_docker_cache:
+                relative = package_dir.relative_to(source_root).as_posix() or "."
+                log(deployment.id, f"[平台构建] {relative} 已由已验证 Dockerfile 构建，跳过重复 Node 预构建。\n")
                 continue
             if (package_dir / "pnpm-lock.yaml").is_file() or manager_hint.startswith("pnpm"):
                 manager = "pnpm"
@@ -2479,6 +2503,16 @@ def central_build_and_distribute(
                     deployment.id,
                     f"[构建通道] api|后端 API|完成|{datetime.now(timezone.utc).isoformat()}\n",
                 )
+        if current_capability:
+            state = dict(project.source_analysis or {})
+            state["build_capability"] = {
+                **current_capability,
+                "verified_at": datetime.now(timezone.utc).isoformat(),
+                "verified_release": release,
+            }
+            project.integration_analysis_json = json.dumps(state, ensure_ascii=False)
+            db.flush()
+            log(deployment.id, "[构建能力] 已记录本次 Dockerfile 构建能力；构建关键文件未变化时将复用该判断。\n")
         distribution_label = "本机加载" if builder.id == target.id else "镜像分发"
         log(
             deployment.id,

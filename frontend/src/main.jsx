@@ -3661,6 +3661,9 @@ function ProjectDetail({
                         <b>分析结果</b>
                         <span>{integrationAnalysis.summary}</span>
                         {!!integrationAnalysis.services?.length && <small>识别服务：{integrationAnalysis.services.join("、")}</small>}
+                        {integrationAnalysis.build_capability?.summary && (
+                          <small>构建能力：{integrationAnalysis.build_capability.summary}</small>
+                        )}
                       </div>
                       <div className="service-choice-list">
                         {(integrationAnalysis.services || []).some((name) => /mysql/i.test(name)) && (
