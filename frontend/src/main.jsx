@@ -3814,7 +3814,7 @@ function ProjectDetail({
           project={project}
           analysis={integrationAnalysis || project.source_analysis}
           canEdit={canEdit}
-          onUpdate={() => setSourceUpdateProject(project)}
+          onUpdate={() => analyzeIntegrations(deploymentMode, true)}
           onSourceChange={async (source) => {
             try {
               const updated = await api(`/projects/${project.id}`, {

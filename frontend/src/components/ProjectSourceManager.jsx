@@ -56,8 +56,8 @@ export default function ProjectSourceManager({ project, analysis, canEdit, onUpd
   return (
     <div className="source-manager">
       <div className="project-config-intro">
-        <div><b>源码管理</b><span>源码更新会归档为新版本；当前运行服务不会立即替换，验证完成后才切换。</span></div>
-        {canEdit && <button className="primary" onClick={onUpdate}><RefreshCw />{isGit ? "拉取更新" : "上传新版本"}</button>}
+        <div><b>源码管理</b><span>此处仅拉取并重新分析源码，不构建、不发布，也不会影响当前运行服务。</span></div>
+        {canEdit && <button className="primary" onClick={onUpdate}><RefreshCw />{isGit ? "拉取代码" : "上传代码"}</button>}
       </div>
       <SourceStatus analysis={analysis} />
       <section className={`source-manager-current${isGit ? " is-git" : ""}`}>
