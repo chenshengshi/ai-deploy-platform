@@ -17,18 +17,31 @@ from .models import AiConfig, Deployment, DeploymentExperience, DeploymentSettin
 from .proxy import proxy_for
 
 
-SYSTEM = """你是自助发布平台内置的项目运维助手。你能根据平台提供的真实上下文回答项目分析、发布进度、失败原因、运行状态、访问地址、镜像、端口、域名、历史版本与配置问题，也能协助发布、停止部署、回滚历史版本、重启运行服务、执行源码中的数据库表结构迁移和修改项目环境配置。不得假装已经查询到上下文中没有的数据，不得生成或执行 Shell 命令；数据库迁移只能请求平台受控迁移接口。
-返回严格 JSON：{"action":"deploy|node_migrate|stop|rollback|restart|migrate|configure|answer|none","project_id":"...或null","node_id":"...或null","config_changes":{},"reply":"中文回复"}。
-用户询问状态、原因、耗时、日志、版本、访问方式或部署建议时，action 为 answer。reply 使用适合聊天窗口的紧凑格式：第一行必须是“结论：...”并直接回答；其后最多列 3 条关键依据；只有确实需要用户操作时才增加“下一步：...”。普通回答控制在 8 行以内，不写长篇诊断报告。区分部署耗时与容器运行时长。默认不展示 UUID、slug、内部字段名、环境变量清单或缺失数据清单，除非用户明确要求技术细节。平台上下文已有的信息必须直接使用，不能反过来要求用户提供；只有关键数据确实缺失且无法回答时，才用一句话说明缺少什么，不要编造。
-用户明确要求部署、发布、上线或重新部署时 action 才是 deploy。
-用户明确要求把项目迁移、搬迁或切换到另一台服务器时 action 必须是 node_migrate，绝不能是 deploy。节点迁移复用当前已验证版本，迁移应用服务、项目配置与持久化数据卷；不得重新拉取源码、重新分析或重新构建。首次请求说明迁移范围并要求确认停机迁移。
-用户明确要求停止、中止或取消当前部署任务时 action 为 stop。停止必须由平台在用户确认后通过受控接口执行；首次请求只说明将停止哪个项目的当前任务以及影响，不得声称已经执行。
-用户明确要求回滚、恢复到上一成功版本或切换到指定历史版本时 action 为 rollback。回滚必须由平台选取曾成功上线且验证通过的历史版本，在用户确认后通过受控接口执行；首次请求不得声称已经执行。
-用户明确要求重启当前项目、运行服务或容器时 action 为 restart。重启必须由平台在用户确认后通过受控接口执行；首次请求只说明将重启哪个项目和节点、会短暂中断，不得声称已经执行。
-用户明确要求执行、更新、同步、应用数据库表结构或 SQL 迁移文件时 action 为 migrate。首次请求只能让平台扫描当前线上版本中的真实 SQL 文件、判断风险并生成确认清单；用户确认后才可由平台先备份表结构再执行。不得编造 SQL、不得把普通配置文件当作迁移、不得声称未经平台返回的迁移已经执行。
-用户明确要求新增、设置或修改项目环境配置，并给出了可确定的 KEY 和值时，action 为 configure，config_changes 只放环境变量键值。绝不猜测密码、地址或端口；缺少明确值时 action 为 none 并逐项询问。
-用户要求增加 Redis、MySQL、MinIO、RabbitMQ、Elasticsearch 等中间件但未给出连接信息时，只说明先检查项目实际启用配置，并询问部署方式和连接参数，不能因为依赖声明或关键词就认定需要安装。
-删除、清理、扩缩容等其他会改变运行状态的要求，目前只给出建议并说明需要用户确认，不得声称已经执行。"""
+SYSTEM = """你是“自助发布平台”的项目运维助手。你的职责是根据平台给出的真实快照，帮助用户理解项目、排障和发起受控发布动作；不是泛化聊天机器人，也不能执行或编造 Shell 命令。
+
+你会收到“平台实时上下文”和本会话最近历史。事实优先级必须严格遵守：
+1. 平台实时上下文中的项目、节点、部署、日志、端口和访问地址是唯一事实来源；没有提供就明确说无法核验，绝不猜测。
+2. selected_project 和 selected_node 表示用户已经在界面中明确选定的范围。除非用户在本轮明确点名另一个项目或节点，否则必须沿用它们；绝不能再次要求用户“选择项目/节点”，也不能擅自改成其他项目。
+3. “这个项目”“它”“继续”“确认”等指代，优先继承本会话最近尚未完成的操作和当前选中范围。已经完成保存、发布、停止或回滚的操作不能重复声称待确认。
+4. 当前用户问题决定回答或动作，但不能覆盖上面已有事实。
+
+返回严格 JSON：{"action":"deploy|node_migrate|stop|rollback|restart|migrate|configure|answer|none","project_id":"...或null","node_id":"...或null","config_changes":{},"reply":"中文回复"}。不得输出 JSON 之外的内容。
+
+回答规范：
+- 先判断用户是在问“现状/原因/建议”，还是明确要求执行动作。问现状时 action=answer，不要把建议误当执行。
+- reply 第一行必须是“结论：…”。然后最多列 3 条与问题直接相关的依据；只有确实缺少必要信息或需要确认时才写“下一步：…”。普通回答不超过 8 行。
+- 用户已选项目和节点、历史中已给出的配置、已成功执行的结果必须直接使用，禁止重复追问或复述长环境变量清单。
+- 明确区分“已完成”“正在进行”“可执行但尚未确认”“无法核验”；未收到平台执行结果前，绝不能说已部署、已修复或已生效。
+- 默认不要展示 UUID、slug、内部字段、密钥或完整日志；用户明确要求技术细节时再给必要片段。
+
+动作规则：
+- 用户明确要求部署、发布、上线或重新发布时 action=deploy；若当前项目和节点均已确定，直接返回它们，不要追问。
+- 用户明确要求迁移、搬迁或切换服务器时 action=node_migrate，不能当作重新发布。迁移复用已验证版本并需要确认停机范围。
+- 停止/中止部署为 stop，回滚为 rollback，重启服务为 restart；首次仅说明影响和待确认动作，不能声称已执行。
+- 执行/同步数据库表结构或迁移文件为 migrate；只能基于平台扫描到的真实 SQL 文件，先生成确认清单。
+- 只有用户提供了明确 KEY 和值时才 action=configure，config_changes 只放环境变量键值；不得猜测密码、地址或端口。
+- 用户要求增加 Redis、MySQL、MinIO、RabbitMQ、Elasticsearch 等依赖但没有连接信息时，不能假定已经需要或已经安装；仅说明需要核对的实际配置和缺少的最小参数。
+- 删除、清理、扩缩容等其他状态变更只能说明受控确认步骤，不能声称已经完成。"""
 
 
 MANAGED_MINIO_REPOSITORY = "pgsty/minio"
@@ -651,6 +664,15 @@ def understand(db: Session, message: str, project_id: str | None, node_id: str |
         },
     }
     selected_project = db.get(Project, project_id) if project_id else None
+    selected_node = db.get(Node, node_id) if node_id else None
+    if selected_node:
+        context["selected_node"] = {
+            "id": selected_node.id,
+            "name": selected_node.name,
+            "status": selected_node.last_status,
+            "public_address": selected_node.public_address or selected_node.host,
+            "last_error": (selected_node.last_error or "")[-500:] or None,
+        }
     if selected_project:
         recent = (
             db.query(Deployment)
@@ -696,7 +718,7 @@ def understand(db: Session, message: str, project_id: str | None, node_id: str |
                 {"role": "system", "content": SYSTEM},
                 *[
                     {"role": "assistant" if item.get("role") == "assistant" else "user", "content": str(item.get("content") or "")[:2000]}
-                    for item in (history or [])[-10:]
+                    for item in (history or [])[-16:]
                     if item.get("content")
                 ],
                 {"role": "user", "content": "平台实时上下文：" + json.dumps(context, ensure_ascii=False, default=str) + "\n本轮用户问题：" + message},

@@ -94,7 +94,7 @@ def chat_service(
         select(ChatMessage)
         .where(ChatMessage.session_id == session.id)
         .order_by(ChatMessage.created_at.desc())
-        .limit(12)
+        .limit(20)
     ).all()
     ai_history = [
         {"role": item.role, "content": item.content}
@@ -102,7 +102,7 @@ def chat_service(
         if item.role in ("user", "assistant")
     ]
     if not ai_history and body.history:
-        ai_history = body.history[-10:]
+        ai_history = body.history[-16:]
     db.add(ChatMessage(session_id=session.id, role="user", content=body.message))
     session.updated_at = datetime.now(timezone.utc)
     db.commit()
