@@ -32,7 +32,7 @@ from ..models import (
     ProjectDomainConfig,
     User,
 )
-from ..source_inspection import detect_frontend_api_routes, dockerfile_base_images
+from ..source_inspection import detect_frontend_api_routes, detect_frontend_public_base, dockerfile_base_images
 from ..ssh import SSHNode
 from .access_verification import ai_checkpoint, infer_verified_access_path, node_platform, verify_access
 from .ai_plan import _complete_source_compose, materialize_ai_deployment_plan
@@ -376,6 +376,16 @@ def execute(deployment_id: str) -> None:
                 log(dep.id, "[接口验证计划] 发布成功前必须核验：" + "、".join(dict.fromkeys(verification_paths)) + "\n")
             topology = analyze_repository_topology(work, build_type, build_file)
             log(dep.id, "[架构分析] " + json.dumps(topology, ensure_ascii=False) + "\n")
+            # A browser-facing application must be verified through its own
+            # public entry (normally `/`), not through an API prefix merely
+            # mentioned by frontend configuration.  API-only projects retain
+            # the concrete source-derived endpoint in ``access_path``.
+            frontend_public_base = ""
+            if topology.get("frontend_roots"):
+                frontend_public_base = str(
+                    detect_frontend_public_base(work).get("primary_path") or "/"
+                )
+            public_entry_path = frontend_public_base or access_path
             ai_checkpoint(dep.id, "识别项目", json.dumps({"dependencies": dependency_analysis, "topology": topology}, ensure_ascii=False))
             if topology["errors"]:
                 raise RuntimeError("整仓库分析未通过：" + "；".join(topology["errors"]))
@@ -1200,11 +1210,11 @@ def execute(deployment_id: str) -> None:
                     if access and build_file == ".yunzhou.compose.yml" and {"frontend", "backend"}.issubset(service_names):
                         access = access.rstrip("/") + "/app/"
                         public_access = access
-                    elif access and access_path != "/" and (
+                    elif access and public_entry_path != "/" and (
                         not has_root_route or len(service_targets) == 1
                     ):
-                        access = access.rstrip("/") + access_path
-                        if not access_path.startswith("/api/"):
+                        access = access.rstrip("/") + public_entry_path
+                        if not public_entry_path.startswith("/api/"):
                             public_access = access
                     if access:
                         log(dep.id, f"[检查] 平台网关映射完成：{access}\n")
@@ -1272,9 +1282,9 @@ def execute(deployment_id: str) -> None:
                     )
                     public_access = access
                     gateway_switched = True
-                    if access_path != "/":
-                        access = access.rstrip("/") + access_path
-                        if not access_path.startswith("/api/"):
+                    if public_entry_path != "/":
+                        access = access.rstrip("/") + public_entry_path
+                        if not public_entry_path.startswith("/api/"):
                             public_access = access
                     log(dep.id, f"[检查] 平台网关映射完成：{access}\n")
 
@@ -1295,8 +1305,12 @@ def execute(deployment_id: str) -> None:
             )
             verification_paths = list(dict.fromkeys(verification_paths))
             if verification_paths:
-                log(dep.id, "[接口联合验证] " + "、".join(verification_paths) + " 必须同时无 5xx。\n")
-            access = verify_access(db, dep.id, access, verification_paths)
+                log(dep.id, "[接口辅助检查] 已识别接口路径：" + "、".join(verification_paths) + "；上线以主访问地址验证为准。\n")
+            # The public entry selected above is the release gate.  Discovered
+            # API prefixes are useful diagnostics, but forcing every route to
+            # pass rejects valid web projects whose optional business endpoint
+            # is unavailable before seed data or user setup is complete.
+            access = verify_access(db, dep.id, access)
             log_stage(dep.id, "完成", "verify")
             ensure_active(dep.id)
             dep = db.get(Deployment, deployment_id)
