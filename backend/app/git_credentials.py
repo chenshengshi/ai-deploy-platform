@@ -7,7 +7,6 @@ import shlex
 import subprocess
 import tempfile
 from pathlib import Path
-from urllib.parse import quote, urlsplit, urlunsplit
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import func, select
@@ -109,13 +108,23 @@ def test_git_connection(body: GitConnectionTest, db: Session = Depends(get_db), 
     credential = credential_for_user(db, user, body.credential_id)
     env = dict(os.environ)
     key_path = None
+    askpass_path = None
     secret = ""
     if credential:
         secret = decrypt(credential.secret_encrypted) or ""
         if credential.auth_type in ("token", "password") and url.startswith(("http://", "https://")):
-            parts = urlsplit(url)
-            username = quote(credential.username or "oauth2", safe="")
-            url = urlunsplit((parts.scheme, f"{username}:{quote(secret, safe='')}@{parts.netloc}", parts.path, parts.query, parts.fragment))
+            # Do not place a password/token in a subprocess argument.  Git
+            # exposes an authenticated URL through process inspection while a
+            # slow TFS/GitLab request is in flight.
+            handle = tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", delete=False, prefix="yunzhou-git-askpass-")
+            handle.write('#!/bin/sh\ncase "$1" in\n  *Username*) printf "%s" "$YUNZHOU_GIT_USERNAME" ;;\n  *) printf "%s" "$YUNZHOU_GIT_PASSWORD" ;;\nesac\n')
+            handle.close()
+            Path(handle.name).chmod(0o700)
+            askpass_path = handle.name
+            env["GIT_ASKPASS"] = askpass_path
+            env["GIT_TERMINAL_PROMPT"] = "0"
+            env["YUNZHOU_GIT_USERNAME"] = credential.username or "oauth2"
+            env["YUNZHOU_GIT_PASSWORD"] = secret
         elif credential.auth_type == "ssh_key":
             handle = tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", delete=False, prefix="yunzhou-git-key-")
             handle.write(secret)
@@ -135,10 +144,13 @@ def test_git_connection(body: GitConnectionTest, db: Session = Depends(get_db), 
         command = ["git", "ls-remote", "--heads", url] + ([branch] if branch else [])
         result = subprocess.run(command, capture_output=True, text=True, timeout=25, env=env)
         if result.returncode:
+            message = (result.stderr or result.stdout or "").lower()
+            if not credential and any(marker in message for marker in ("could not read username", "authentication failed", "http basic", "401", "403")):
+                raise HTTPException(401, "该仓库需要访问凭据；请添加只读 Git 凭据后再测试。公共仓库无需配置凭据。")
             raise HTTPException(502, "Git 仓库连接失败，请检查地址、凭据和网络")
         lines = [line for line in result.stdout.splitlines() if line.strip()]
         if branch and not lines:
-            raise HTTPException(404, f"仓库可以连接，但没有找到分支 {branch}")
+            raise HTTPException(404, f"仓库可以连接，但没有找到分支“{branch}”。请填写仓库实际分支后再保存，例如 master、develop 或 release 分支。")
         revision = lines[0].split()[0][:12] if lines else None
         return {"ok": True, "message": "仓库连接和凭据验证通过", "branch": branch or "全部分支", "revision": revision, "network_route": route, "source_path": ("/" + source_path) if source_path else "/（仓库根目录）"}
     except subprocess.TimeoutExpired:
@@ -146,3 +158,5 @@ def test_git_connection(body: GitConnectionTest, db: Session = Depends(get_db), 
     finally:
         if key_path:
             Path(key_path).unlink(missing_ok=True)
+        if askpass_path:
+            Path(askpass_path).unlink(missing_ok=True)
