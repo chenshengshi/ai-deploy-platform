@@ -1365,9 +1365,9 @@ function Chat() {
       setSessionBusy(false);
     }
   };
-  const send = async () => {
-    if (!text.trim() || busy) return;
-    const msg = text;
+  const send = async (messageOverride = null, intentOverride = intent) => {
+    const msg = String(messageOverride ?? text).trim();
+    if (!msg || busy) return;
     const controller = new AbortController();
     answerAbortRef.current = controller;
     setText("");
@@ -1382,7 +1382,7 @@ function Chat() {
           project_id: project || null,
           node_id: node || null,
           ai_config_id: aiConfig || null,
-          intent,
+          intent: intentOverride,
           session_id: sessionId,
           force_new_session: forceNewSession,
           history: messages.slice(-10).map((item) => ({
@@ -1409,6 +1409,7 @@ function Chat() {
           text: r.reply,
           deployment: r.deployment_id,
           action: r.action,
+          intent: r.intent,
           projectId: responseProjectId,
           elapsedMs: r.elapsed_ms,
           workflowProjectId: tracksDeployment ? responseProjectId : undefined,
@@ -1526,6 +1527,16 @@ function Chat() {
                       查看并确认删除
                     </button>
                   )}
+                  {m.action?.startsWith("confirm_") && m.intent && (() => {
+                    const confirmation = m.action === "confirm_high_risk_migration" ? "确认执行高风险表结构"
+                      : m.action === "confirm_migration" ? "确认执行表结构"
+                        : m.action === "confirm_high_risk_data_change" ? "确认执行高风险数据变更"
+                          : m.action === "confirm_data_change" ? "确认执行数据变更" : "确认";
+                    const label = m.action === "confirm_config" ? "确认保存配置" : "确认执行";
+                    return <button type="button" className="chat-deployment-link" disabled={busy} onClick={() => send(confirmation, m.intent)}>
+                      <CheckCircle2 />{label}
+                    </button>;
+                  })()}
                 </div>}
               </div>
             ))}

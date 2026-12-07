@@ -191,8 +191,12 @@ def chat_service(
         }
     projects = db.scalars(select(Project)).all()
     nodes = db.scalars(select(Node).where(Node.enabled.is_(True))).all()
-    project_id = decision.get("project_id") or body.project_id
-    node_id = decision.get("node_id") or body.node_id
+    # The selector in the conversation UI is an explicit user decision.  A
+    # model may omit it or return an unrelated project while answering, but it
+    # must never replace the selected scope unless the user names another
+    # project or node in the message below.
+    project_id = body.project_id or session.project_id or decision.get("project_id")
+    node_id = body.node_id or session.node_id or decision.get("node_id")
     # Resolve a pasted public URL before fuzzy project-name matching.
     referenced_deployment = deployment_from_message_url(
         db,
