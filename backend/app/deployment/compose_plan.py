@@ -112,6 +112,14 @@ def _compose_route_groups(project: Project, service_targets: dict[str, list[tupl
             continue
         service = str(route.get("service") or route.get("target_service") or "")
         path = str(route.get("path") or "/")
+        # AI/source traffic plans sometimes express an Nginx prefix as
+        # `/api/*`.  Nginx locations and access URLs use the concrete prefix
+        # `/api/`; retaining the star makes it a literal URL and guarantees a
+        # 404 during verification.
+        if "*" in path:
+            path = path.replace("*", "") or "/"
+            if path != "/" and not path.endswith("/"):
+                path += "/"
         if service in service_targets and path.startswith("/"):
             paths_by_service.setdefault(service, []).append({
                 "path": path,

@@ -38,7 +38,11 @@ def infer_verified_access_path(source_path: str, ai_plan: dict | None) -> tuple[
     successful access check can promote it to verified experience.
     """
     configured = str((ai_plan or {}).get("access_path") or "/").strip()
-    safe_path = re.compile(r"^/[A-Za-z0-9._~!$&*+,;=:@%/-]*$")
+    # A wildcard is meaningful in source examples and route declarations, but
+    # it is never a concrete URL that curl can verify.  Accepting `/api/*`
+    # here caused the platform to request that literal path and reject an
+    # otherwise healthy application with HTTP 404.
+    safe_path = re.compile(r"^/[A-Za-z0-9._~!$&+,;=:@%/-]*$")
     if configured and configured != "/" and safe_path.fullmatch(configured):
         return (configured if configured.startswith("/") else "/" + configured), "AI 部署方案"
     # A generated healthcheck is stronger evidence than a model's generic

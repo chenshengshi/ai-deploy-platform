@@ -118,6 +118,12 @@ def _public_path_from_value(value: str) -> str | None:
     if not raw.startswith("/") or raw == "/":
         return None
     raw = re.sub(r"/{2,}", "/", raw.split("?", 1)[0].split("#", 1)[0])
+    # A glob is a route declaration, not a browser/curl request path.  Keep
+    # its stable prefix so the gateway can create a normal Nginx location.
+    if "*" in raw:
+        raw = raw.replace("*", "")
+        if raw != "/" and not raw.endswith("/"):
+            raw += "/"
     # These are page/static paths, not API gateway prefixes.
     if raw.lower().startswith(("/assets/", "/static/", "/public/", "/src/")):
         return None
