@@ -141,17 +141,29 @@ def test_git_connection(body: GitConnectionTest, db: Session = Depends(get_db), 
         route = "系统应用代理"
     try:
         branch = url_branch
-        command = ["git", "ls-remote", "--heads", url] + ([branch] if branch else [])
-        result = subprocess.run(command, capture_output=True, text=True, timeout=25, env=env)
+        # TFS may keep ``ls-remote --heads`` open while enumerating the entire
+        # collection.  A shallow, no-checkout clone exercises the same route
+        # as the real source staging job and checks one requested branch only.
+        with tempfile.TemporaryDirectory(prefix="yunzhou-git-test-") as directory:
+            command = ["git", "clone", "--quiet", "--depth=1", "--single-branch", "--no-checkout"]
+            if branch:
+                command.extend(["--branch", branch])
+            command.extend([url, directory])
+            result = subprocess.run(command, capture_output=True, text=True, timeout=60, env=env)
+            revision = ""
+            if not result.returncode:
+                revision_result = subprocess.run(
+                    ["git", "-C", directory, "rev-parse", "HEAD"],
+                    capture_output=True, text=True, timeout=10, env=env,
+                )
+                revision = revision_result.stdout.strip()[:12] if not revision_result.returncode else ""
         if result.returncode:
             message = (result.stderr or result.stdout or "").lower()
             if not credential and any(marker in message for marker in ("could not read username", "authentication failed", "http basic", "401", "403")):
                 raise HTTPException(401, "该仓库需要访问凭据；请添加只读 Git 凭据后再测试。公共仓库无需配置凭据。")
+            if branch and "remote branch" in message and "not found" in message:
+                raise HTTPException(404, f"仓库可以连接，但没有找到分支“{branch}”。请填写仓库实际分支后再保存，例如 master、develop 或 release 分支。")
             raise HTTPException(502, "Git 仓库连接失败，请检查地址、凭据和网络")
-        lines = [line for line in result.stdout.splitlines() if line.strip()]
-        if branch and not lines:
-            raise HTTPException(404, f"仓库可以连接，但没有找到分支“{branch}”。请填写仓库实际分支后再保存，例如 master、develop 或 release 分支。")
-        revision = lines[0].split()[0][:12] if lines else None
         return {"ok": True, "message": "仓库连接和凭据验证通过", "branch": branch or "全部分支", "revision": revision, "network_route": route, "source_path": ("/" + source_path) if source_path else "/（仓库根目录）"}
     except subprocess.TimeoutExpired:
         raise HTTPException(504, "Git 仓库连接超时，请检查网络或代理配置")
