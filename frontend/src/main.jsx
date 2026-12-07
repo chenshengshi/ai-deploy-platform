@@ -1576,7 +1576,7 @@ function Chat() {
                 }
               }}
             />
-            <button className={`primary ${busy ? "is-stop" : ""}`} disabled={!busy && !text.trim()} title={busy ? "停止回答" : "发送"} onClick={busy ? stopAnswer : send}>
+            <button className={`primary ${busy ? "is-stop" : ""}`} disabled={!busy && !text.trim()} title={busy ? "停止回答" : "发送"} onClick={busy ? stopAnswer : () => send()}>
               {busy ? <Square /> : <ArrowUp />}
             </button>
             <small>AI 只能调用受控发布动作，不会执行任意服务器命令</small>
