@@ -162,8 +162,46 @@ def _deploy(
     return item
 
 
+def _deployment_list_item(item: Deployment) -> dict:
+    """Small, log-free payload for the project-card list.
+
+    ``deployment_view`` intentionally does fairly deep log parsing for the
+    release detail page.  Doing that work for every historical deployment on
+    the project overview makes opening the page increasingly slow as records
+    accumulate.  The cards only need these persisted fields; the full view is
+    still fetched as soon as a user opens a release.
+    """
+    return {
+        "id": item.id,
+        "project_id": item.project_id,
+        "node_id": item.node_id,
+        "requested_by": item.requested_by,
+        "publisher_label": item.publisher_label or "",
+        "status": item.status,
+        "trigger": item.trigger,
+        "release": item.release,
+        "container_name": item.container_name,
+        "image_name": item.image_name,
+        "host_port": item.host_port,
+        "access_url": item.access_url,
+        "log_text": "",
+        "error": item.error,
+        "created_at": item.created_at,
+        "started_at": item.started_at,
+        "finished_at": item.finished_at,
+        # Progress is derived from the detailed log.  A running list card can
+        # remain accurate without forcing every historical log to be parsed.
+        "progress": 0,
+    }
+
+
 @router.get("/api/deployments")
-def list_deployments(project_id: str | None = None, db: Session = Depends(get_db), user: User = Depends(current_user)):
+def list_deployments(
+    project_id: str | None = None,
+    summary: bool = False,
+    db: Session = Depends(get_db),
+    user: User = Depends(current_user),
+):
     access_condition = None
     query = select(Deployment).order_by(desc(Deployment.created_at))
     if user.role != Role.admin:
@@ -192,6 +230,9 @@ def list_deployments(project_id: str | None = None, db: Session = Depends(get_db
         known_ids = {item.id for item in deployments}
         deployments.extend(item for item in summary_rows if item.id not in known_ids)
         deployments.sort(key=lambda item: item.created_at, reverse=True)
+    if summary:
+        return [_deployment_list_item(item) for item in deployments]
+
     ids = [item.id for item in deployments]
     requester_ids = {item.requested_by for item in deployments}
     requesters = {item.id: item for item in db.scalars(select(User).where(User.id.in_(requester_ids))).all()} if requester_ids else {}

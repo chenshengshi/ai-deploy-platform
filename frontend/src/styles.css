@@ -584,6 +584,9 @@ tbody tr:last-child td {
   height: 248px;
   position: relative;
   box-sizing: border-box;
+  /* Large project lists should paint cards as they enter the viewport. */
+  content-visibility: auto;
+  contain-intrinsic-size: 248px;
 }
 .project-card:hover,
 .node-card:hover {

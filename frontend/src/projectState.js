@@ -40,9 +40,11 @@ export function projectAnalysisFacts(project) {
   };
 }
 
-export function projectCardState(project, deployments, startingIds = new Set()) {
+export function projectCardState(project, deployments, startingIds = new Set(), deploymentsAreScoped = false) {
   const source = projectSourceState(project);
-  const records = deployments.filter((item) => item.project_id === project.id).sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
+  const records = deploymentsAreScoped
+    ? deployments
+    : deployments.filter((item) => item.project_id === project.id).sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
   const starting = records.find((item) => startingIds.has(item.id));
   if (starting) return { kind: "working", label: "启动中", action: "启动中", deployment: starting };
   const pending = records.find((item) => ["queued", "running"].includes(item.status));

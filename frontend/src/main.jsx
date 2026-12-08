@@ -1842,7 +1842,7 @@ function Projects({ me }) {
   const load = () => {
     if (listRefreshPendingRef.current) return Promise.resolve();
     listRefreshPendingRef.current = true;
-    return Promise.all([api("/projects"), api("/deployments"), api("/nodes")])
+    return Promise.all([api("/projects"), api("/deployments?summary=true"), api("/nodes")])
       .then(([projects, records, nodes]) => {
         setItems(projects);
         setDeployments(records);
@@ -1852,16 +1852,13 @@ function Projects({ me }) {
   };
   useEffect(() => {
     load();
-    // Presence is derived from browser heartbeats. Refresh this admin-only
-    // list while it is visible so a newly active user is reflected without a
-    // manual page refresh or a disruptive notification.
+    // Refresh when returning to the tab.  Periodic refresh is handled below
+    // so the page never creates two identical polling loops.
     const refresh = () => {
       if (!document.hidden) load().catch(() => {});
     };
-    const timer = setInterval(refresh, 15000);
     document.addEventListener("visibilitychange", refresh);
     return () => {
-      clearInterval(timer);
       document.removeEventListener("visibilitychange", refresh);
     };
   }, []);
@@ -1933,7 +1930,22 @@ function Projects({ me }) {
       active: state.secondaryKind === "working" || state.kind === "working",
     });
   };
-  const projectStates = items.map((project) => ({ project, state: projectCardState(project, deployments, startingIds) }));
+  const deploymentsByProject = useMemo(() => {
+    const grouped = new Map();
+    for (const deployment of deployments) {
+      const records = grouped.get(deployment.project_id);
+      if (records) records.push(deployment);
+      else grouped.set(deployment.project_id, [deployment]);
+    }
+    for (const records of grouped.values()) {
+      records.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
+    }
+    return grouped;
+  }, [deployments]);
+  const projectStates = useMemo(() => items.map((project) => ({
+    project,
+    state: projectCardState(project, deploymentsByProject.get(project.id) || [], startingIds, true),
+  })), [items, deploymentsByProject, startingIds]);
   const filterGroup = (kind) => kind === "online" ? "online" : kind === "stopped" ? "stopped" : kind === "error" ? "error" : "pending";
   const projectCounts = projectStates.reduce((counts, item) => {
     counts[filterGroup(item.state.kind)] += 1;
