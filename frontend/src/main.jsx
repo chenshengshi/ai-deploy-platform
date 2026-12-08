@@ -33,7 +33,6 @@ import {
   LoaderCircle,
   LogOut,
   MessageSquareText,
-  ImagePlus,
   Network,
   Pencil,
   Play,
@@ -1690,6 +1689,16 @@ function Chat() {
               placeholder="例如：把这个项目部署到测试服务器"
               value={text}
               onChange={(e) => setText(e.target.value)}
+              onPaste={(event) => {
+                const screenshots = Array.from(event.clipboardData?.items || [])
+                  .filter((item) => item.kind === "file" && /^image\//i.test(item.type))
+                  .map((item) => item.getAsFile())
+                  .filter(Boolean);
+                if (screenshots.length) {
+                  event.preventDefault();
+                  addChatImages(screenshots).catch(() => {});
+                }
+              }}
               onKeyDown={(e) => {
                 if (e.key === "Enter" && !e.shiftKey) {
                   e.preventDefault();
@@ -1697,7 +1706,6 @@ function Chat() {
                 }
               }}
             />
-            <label className="chat-image-upload" title="上传错误截图"><ImagePlus /><input type="file" accept="image/png,image/jpeg,image/webp" multiple onChange={(event) => { addChatImages(event.target.files).catch(() => {}); event.target.value = ""; }} /></label>
             <button
               className={`primary ${currentSessionBusy ? "is-stop" : ""}`}
               disabled={busy ? !currentSessionBusy : (!text.trim() && !images.length)}
