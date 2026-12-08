@@ -287,6 +287,10 @@ class ChatSession(Base):
     project_id: Mapped[str | None] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), nullable=True, index=True)
     node_id: Mapped[str | None] = mapped_column(ForeignKey("nodes.id", ondelete="SET NULL"), nullable=True)
     ai_config_id: Mapped[str | None] = mapped_column(ForeignKey("ai_configs.id", ondelete="SET NULL"), nullable=True, index=True)
+    # Server-side work memory for confirmation-gated chat actions.  It keeps
+    # a browser refresh or session switch from losing the action being
+    # confirmed, without relying on the model to reconstruct it from prose.
+    pending_intent: Mapped[str | None] = mapped_column(Text, nullable=True)
     title: Mapped[str] = mapped_column(String(160), default="新对话")
     visibility: Mapped[str] = mapped_column(String(24), default="private")
     archived: Mapped[bool] = mapped_column(Boolean, default=False, index=True)

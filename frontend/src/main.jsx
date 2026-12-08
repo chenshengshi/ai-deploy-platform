@@ -34,6 +34,7 @@ import {
   LogOut,
   MessageSquareText,
   Network,
+  Pencil,
   Play,
   Plus,
   RefreshCw,
@@ -970,7 +971,7 @@ function ChatMessageContent({ text }) {
 
 const MemoChatMessageContent = memo(ChatMessageContent);
 
-function UserChatMessage({ message }) {
+function UserChatMessage({ message, canEdit, editing, editText, onEditText, onEdit, onCancelEdit, onCopy }) {
   const timestamp = message.createdAt
     ? new Intl.DateTimeFormat("zh-CN", {
       hour: "2-digit",
@@ -980,10 +981,23 @@ function UserChatMessage({ message }) {
     : "";
   return (
     <div className="message-user-stack">
-      <div className="message-user-bubble">
-        <MemoChatMessageContent text={message.text} />
-      </div>
-      {timestamp && <time className="message-user-time" dateTime={message.createdAt}>{timestamp}</time>}
+      {editing ? <div className="message-user-editor">
+        <textarea autoFocus value={editText} onChange={(event) => onEditText(event.target.value)} onKeyDown={(event) => {
+          if (event.key === "Enter" && !event.shiftKey) {
+            event.preventDefault();
+            onEdit();
+          }
+        }} />
+        <div><button type="button" className="ghost" onClick={onCancelEdit}>取消</button><button type="button" className="primary" disabled={!editText.trim()} onClick={onEdit}>发送</button></div>
+      </div> : <>
+        <div className="message-user-bubble">
+          <MemoChatMessageContent text={message.text} />
+        </div>
+        <div className="message-user-meta">
+          {timestamp && <time dateTime={message.createdAt}>{timestamp}</time>}
+          {canEdit && <><button type="button" title="复制消息" onClick={onCopy}><Copy /></button><button type="button" title="编辑并重新发送" onClick={onEdit}><Pencil /></button></>}
+        </div>
+      </>}
     </div>
   );
 }
@@ -1018,6 +1032,8 @@ function Chat() {
       },
     ]),
     [intent, setIntent] = useState(null);
+  const [editingMessageId, setEditingMessageId] = useState(null),
+    [editingText, setEditingText] = useState("");
   const messagesEndRef = useRef(null), textareaRef = useRef(null), answerAbortRef = useRef(null), autoDiagnosisRef = useRef(new Set()), messagesRef = useRef(messages), workflowRegistrationRef = useRef(new Map()), sessionLoadRef = useRef(0), conversationEpochRef = useRef(0), initialSessionRestoreRef = useRef(false), selectedSessionRef = useRef(sessionId), activeRequestSessionRef = useRef(null);
   const currentSessionBusy = busy && pendingReplySessionId === sessionId;
   useEffect(() => { messagesRef.current = messages; }, [messages]);
@@ -1311,7 +1327,7 @@ function Chat() {
         ? data.session.ai_config_id
         : defaultAiConfig;
       setAiConfig(restoredModel || "");
-      setIntent(null);
+      setIntent(data.session.pending_intent || null);
       setMessages(data.messages.map((item) => {
         const isWorkflow = item.action?.startsWith("workflow_");
         const isTrackableDeployment = Boolean(
@@ -1321,6 +1337,7 @@ function Chat() {
         );
         const tracksWorkflow = isWorkflow || isTrackableDeployment;
         return {
+          id: item.id,
           who: item.role === "assistant" ? "ai" : "user",
           text: item.content,
           deployment: item.deployment_id,
@@ -1389,7 +1406,7 @@ function Chat() {
       setSessionBusy(false);
     }
   };
-  const send = async (messageOverride = null, intentOverride = intent) => {
+  const send = async (messageOverride = null, intentOverride = intent, replaceMessageId = null) => {
     const msg = String(messageOverride ?? text).trim();
     if (!msg || busy) return;
     const conversationEpoch = conversationEpochRef.current;
@@ -1403,7 +1420,15 @@ function Chat() {
       && selectedSessionRef.current === requestedSessionId
     );
     setText("");
-    setMessages((x) => [...x, { who: "user", text: msg, createdAt: new Date().toISOString() }]);
+    if (replaceMessageId) {
+      setMessages((items) => {
+        const index = items.findIndex((item) => item.id === replaceMessageId);
+        if (index < 0) return items;
+        return items.slice(0, index + 1).map((item, itemIndex) => itemIndex === index ? { ...item, text: msg } : item);
+      });
+    } else {
+      setMessages((x) => [...x, { who: "user", text: msg, createdAt: new Date().toISOString() }]);
+    }
     setBusy(true);
     try {
       const r = await api("/chat", {
@@ -1417,6 +1442,7 @@ function Chat() {
           intent: intentOverride,
           session_id: sessionId,
           force_new_session: forceNewSession,
+          replace_message_id: replaceMessageId,
           history: messages.slice(-10).map((item) => ({
             role: item.who === "ai" ? "assistant" : "user",
             content: item.text,
@@ -1451,7 +1477,9 @@ function Chat() {
         && ["deploy", "existing_deployment", "repair_deploy"].includes(r.action),
       );
       setMessages((x) => [
-        ...x,
+        ...x.map((item) => (!replaceMessageId && item.who === "user" && !item.id && item.text === msg
+          ? { ...item, id: r.user_message_id || item.id }
+          : item)),
         {
           who: "ai",
           text: r.reply,
@@ -1489,6 +1517,19 @@ function Chat() {
     return title && title !== "[object Object]" ? title : "历史对话";
   };
   const stopAnswer = () => answerAbortRef.current?.abort();
+  const beginEditMessage = (message) => {
+    if (!message.id || busy) return;
+    setEditingMessageId(message.id);
+    setEditingText(message.text);
+  };
+  const submitEditedMessage = () => {
+    const messageId = editingMessageId;
+    const next = editingText.trim();
+    if (!messageId || !next || busy) return;
+    setEditingMessageId(null);
+    setEditingText("");
+    send(next, null, messageId);
+  };
   const openDeployment = async (id) => {
     try {
       setSelectedDeployment(await api(`/deployments/${id}`));
@@ -1553,14 +1594,23 @@ function Chat() {
             {messages.map((m, i) => (
               <div
                 className={"message " + m.who + (m.error ? " error" : "")}
-                key={i}
+                key={m.id || `${m.who}-${i}`}
               >
                 {m.who === "ai" && (
                   <div className="avatar">
                     <Bot />
                   </div>
                 )}
-                {m.who === "user" ? <UserChatMessage message={m} /> : <div>
+                {m.who === "user" ? <UserChatMessage
+                  message={m}
+                  canEdit={Boolean(sessionId && m.id) && !busy}
+                  editing={editingMessageId === m.id}
+                  editText={editingMessageId === m.id ? editingText : m.text}
+                  onEditText={setEditingText}
+                  onEdit={() => editingMessageId === m.id ? submitEditedMessage() : beginEditMessage(m)}
+                  onCancelEdit={() => { setEditingMessageId(null); setEditingText(""); }}
+                  onCopy={() => copyText(m.text).catch(() => {})}
+                /> : <div>
                   {m.who === "ai" && m.elapsedMs > 0 && (
                     <details className="chat-answer-meta">
                       <summary>用时 {formatElapsed(m.elapsedMs)}</summary>

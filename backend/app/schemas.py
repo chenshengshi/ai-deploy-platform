@@ -509,11 +509,15 @@ class ChatIn(BaseModel):
     # New conversations are explicit.  Omitting this flag resumes the active
     # conversation for the same project instead of creating one per action.
     force_new_session: bool = False
+    # Editing a user message keeps one coherent conversation branch instead
+    # of appending a contradictory duplicate question.
+    replace_message_id: str | None = None
 
 
 class ChatOut(BaseModel):
     reply: str
     message_id: str | None = None
+    user_message_id: str | None = None
     deployment_id: str | None = None
     action: str | None = None
     project_id: str | None = None

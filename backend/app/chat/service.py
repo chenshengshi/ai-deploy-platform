@@ -41,6 +41,39 @@ def _user_can_access_project(db: Session, user: User, project_id: str) -> bool:
         (Project.owner_id == user.id) | Project.id.in_(select(ProjectAccess.project_id).where(ProjectAccess.user_id == user.id)),
     )))
 
+
+def _source_failure_reply(project: Project | None, message: str) -> str | None:
+    """Answer source-pull failures from the actual saved analysis state.
+
+    This is more reliable than asking the model to infer a Git failure from a
+    long pasted terminal log, and gives short follow-up questions the same
+    project context.
+    """
+    if not project:
+        return None
+    state = project.source_analysis or {}
+    phase = str(state.get("phase") or state.get("status") or "")
+    error = str(state.get("error") or state.get("message") or "").strip()
+    question = normalize_message(message).lower()
+    source_terms = ("拉取", "源码", "git", "克隆", "报错", "错误", "失败", "原因", "什么意思", "怎么处理")
+    if phase != "failed" or not error or not any(term in question for term in source_terms):
+        return None
+    lower = error.lower()
+    if "could not read username" in lower or "authentication" in lower or "authentication failed" in lower:
+        reason = "仓库需要身份认证，但平台拉取时没有拿到可用的 Git 凭据。"
+        next_step = "在“源码管理”编辑仓库地址或分支，选择正确的 Git 凭据后点击“拉取代码”。"
+    elif "not found" in lower or "repository" in lower and "does not exist" in lower:
+        reason = "仓库地址、项目路径或访问权限不正确，Git 无法找到可访问的仓库。"
+        next_step = "核对仓库地址和项目路径；私有仓库还需要选择有读取权限的 Git 凭据。"
+    elif "remote branch" in lower or "single-branch" in lower and "not" in lower:
+        reason = "填写的分支在该仓库中不存在，或当前凭据没有读取该分支的权限。"
+        next_step = "在“源码管理”修改为实际存在的分支，再重新拉取。"
+    else:
+        detail = error.splitlines()[-1][:220]
+        reason = f"源码拉取或分析未完成：{detail}"
+        next_step = "在“源码管理”检查仓库地址、分支和访问凭据后重新拉取。"
+    return f"结论：{reason}\n关键依据：项目“{project.name}”当前源码分析状态为失败。\n下一步：{next_step}"
+
 def chat_service(
     body: ChatIn,
     db: Session,
@@ -90,6 +123,28 @@ def chat_service(
         session.archived = False
     if requested_ai:
         session.ai_config_id = requested_ai.id
+    user_message: ChatMessage
+    if body.replace_message_id:
+        history_rows = db.scalars(
+            select(ChatMessage).where(ChatMessage.session_id == session.id).order_by(ChatMessage.created_at, ChatMessage.id),
+        ).all()
+        target_index = next((index for index, item in enumerate(history_rows) if item.id == body.replace_message_id), None)
+        if target_index is None or history_rows[target_index].role != "user":
+            raise HTTPException(404, "要修改的消息不存在或不可编辑")
+        user_message = history_rows[target_index]
+        user_message.content = body.message
+        # The following answers were generated from the old wording.  Remove
+        # only conversational records; already started deployments/audits are
+        # deliberately never rolled back by editing text.
+        for item in history_rows[target_index + 1:]:
+            db.delete(item)
+        session.pending_intent = None
+    else:
+        user_message = ChatMessage(session_id=session.id, role="user", content=body.message)
+        db.add(user_message)
+    session.updated_at = datetime.now(timezone.utc)
+    db.commit()
+
     stored_history = db.scalars(
         select(ChatMessage)
         .where(ChatMessage.session_id == session.id)
@@ -99,19 +154,17 @@ def chat_service(
     ai_history = [
         {"role": item.role, "content": item.content}
         for item in reversed(stored_history)
-        if item.role in ("user", "assistant")
+        if item.role in ("user", "assistant") and item.id != user_message.id
     ]
     if not ai_history and body.history:
         ai_history = body.history[-16:]
-    db.add(ChatMessage(session_id=session.id, role="user", content=body.message))
-    session.updated_at = datetime.now(timezone.utc)
-    db.commit()
 
     def respond(reply: str, *, deployment_id: str | None = None, action: str | None = None,
                 project_id: str | None = None, node_id: str | None = None,
                 intent: str | None = None) -> ChatOut:
         session.project_id = project_id if project_id and db.get(Project, project_id) else session.project_id
         session.node_id = node_id if node_id and db.get(Node, node_id) else session.node_id
+        session.pending_intent = intent or None
         session.updated_at = datetime.now(timezone.utc)
         elapsed_ms = max(0, round((time.perf_counter() - chat_started) * 1000))
         assistant_message = ChatMessage(
@@ -126,6 +179,7 @@ def chat_service(
         db.commit()
         return ChatOut(
             reply=reply, message_id=assistant_message.id,
+            user_message_id=user_message.id,
             deployment_id=deployment_id, action=action,
             project_id=project_id, node_id=node_id, intent=intent,
             session_id=session.id, elapsed_ms=elapsed_ms,
@@ -163,6 +217,17 @@ def chat_service(
             )
         return respond(
             "\n".join(lines), action="status", intent="active_deployments",
+        )
+
+    current_project = db.get(Project, body.project_id or session.project_id) if (body.project_id or session.project_id) else None
+    source_failure = _source_failure_reply(current_project, body.message)
+    if source_failure:
+        return respond(
+            source_failure,
+            action="source_failure",
+            project_id=current_project.id,
+            node_id=body.node_id or session.node_id,
+            intent=None,
         )
 
     direct_sql = extract_direct_sql(body.message)

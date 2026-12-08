@@ -1326,7 +1326,11 @@ tbody tr:last-child td {
   color: #fff;
   text-decoration-color: #fff;
 }
-.message-user-time {
+.message-user-meta {
+  display: flex;
+  align-items: center;
+  min-height: 16px;
+  gap: 5px;
   padding-right: 3px;
   color: #8a93a5;
   font-size: 10px;
@@ -1335,11 +1339,27 @@ tbody tr:last-child td {
   transform: translateY(-2px);
   transition: opacity .16s ease, transform .16s ease;
 }
-.message.user:hover .message-user-time,
-.message.user:focus-within .message-user-time {
+.message-user-meta button {
+  display: inline-grid;
+  place-items: center;
+  width: 17px;
+  height: 17px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #758196;
+}
+.message-user-meta button svg { width: 13px; height: 13px; }
+.message-user-meta button:hover { color: #554de3; }
+.message.user:hover .message-user-meta,
+.message.user:focus-within .message-user-meta {
   opacity: 1;
   transform: translateY(0);
 }
+.message-user-editor { width: min(760px, 100%); padding: 10px; border-radius: 14px; background: #f3f5f8; }
+.message-user-editor textarea { display: block; width: 100%; min-height: 72px; resize: vertical; border: 0; outline: 0; background: transparent; color: #202a3c; font: inherit; line-height: 1.55; }
+.message-user-editor > div { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
+.message-user-editor button { min-height: 32px; padding: 5px 12px; }
 .message p {
   margin: 0;
 }

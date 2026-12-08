@@ -62,6 +62,7 @@ def chat_session_dict(db: Session, session: ChatSession) -> dict:
         "project_name": project.name if project else "全局助手",
         "node_id": session.node_id,
         "ai_config_id": session.ai_config_id,
+        "pending_intent": session.pending_intent,
         "visibility": session.visibility,
         "archived": session.archived,
         "latest_action": latest_message.action if latest_message else None,

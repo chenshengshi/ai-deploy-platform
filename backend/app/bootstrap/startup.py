@@ -92,6 +92,7 @@ def startup():
             END $$
         """))
         connection.execute(text("ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS elapsed_ms INTEGER"))
+        connection.execute(text("ALTER TABLE chat_sessions ADD COLUMN IF NOT EXISTS pending_intent TEXT"))
         connection.execute(text("COMMENT ON COLUMN chat_messages.elapsed_ms IS 'AI 回答从接收请求到生成完成的耗时，单位毫秒'"))
         connection.execute(text("COMMENT ON COLUMN users.last_login_at IS '用户最近一次成功登录时间'"))
         connection.execute(text("COMMENT ON COLUMN users.last_login_ip IS '用户最近一次成功登录来源 IP'"))
