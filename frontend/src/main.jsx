@@ -1593,7 +1593,7 @@ function Chat() {
           <div className="chat-messages">
             {messages.map((m, i) => (
               <div
-                className={"message " + m.who + (m.error ? " error" : "")}
+                className={"message " + m.who + (m.error ? " error" : "") + (editingMessageId === m.id ? " editing" : "")}
                 key={m.id || `${m.who}-${i}`}
               >
                 {m.who === "ai" && (

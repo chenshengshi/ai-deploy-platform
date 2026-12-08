@@ -1285,6 +1285,17 @@ tbody tr:last-child td {
   margin-left: auto;
   justify-content: flex-end;
 }
+.message.user.editing {
+  width: 100%;
+  max-width: 100%;
+  margin-left: 0;
+  margin-bottom: 28px;
+  justify-content: stretch;
+}
+.message.user.editing .message-user-stack {
+  width: 100%;
+  justify-items: stretch;
+}
 .message.ai > div:last-child {
   min-width: 0;
   max-width: 100%;
@@ -1356,10 +1367,23 @@ tbody tr:last-child td {
   opacity: 1;
   transform: translateY(0);
 }
-.message-user-editor { width: min(760px, 100%); padding: 10px; border-radius: 14px; background: #f3f5f8; }
-.message-user-editor textarea { display: block; width: 100%; min-height: 72px; resize: vertical; border: 0; outline: 0; background: transparent; color: #202a3c; font: inherit; line-height: 1.55; }
+.message-user-editor { width: min(760px, 100%); padding: 14px 16px; border-radius: 16px; background: #f3f5f8; box-sizing: border-box; }
+.message.user.editing .message-user-editor {
+  width: 100%;
+  min-height: 142px;
+  padding: 20px 22px 14px;
+  border-radius: 24px;
+  background: #f1f2f4;
+}
+.message-user-editor textarea { display: block; width: 100%; min-height: 72px; resize: vertical; border: 0; outline: 0; background: transparent; color: #202a3c; font: inherit; line-height: 1.6; }
+.message.user.editing .message-user-editor textarea { min-height: 92px; font-size: 14px; }
 .message-user-editor > div { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
+.message.user.editing .message-user-editor > div { margin-top: 14px; }
 .message-user-editor button { min-height: 32px; padding: 5px 12px; }
+.message.user.editing .message-user-editor button { min-height: 36px; padding: 7px 15px; border-radius: 12px; }
+.message.user.editing .message-user-editor .ghost { border-color: #e1e3e8; background: #fff; color: #3d4350; }
+.message.user.editing .message-user-editor .primary { border-color: #202124; background: #202124; box-shadow: none; }
+.message.user.editing .message-user-editor .primary:hover { background: #101114; }
 .message p {
   margin: 0;
 }
