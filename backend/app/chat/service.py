@@ -78,7 +78,7 @@ def _source_failure_reply(project: Project | None, message: str) -> str | None:
 def _validated_chat_images(images: list[str]) -> list[str]:
     """Accept only small image data URLs as screenshot evidence."""
     accepted: list[str] = []
-    for value in images[:3]:
+    for value in images:
         raw = str(value or "")
         match = re.match(r"^data:image/(png|jpeg|webp);base64,([A-Za-z0-9+/=\\s]+)$", raw, re.I)
         if not match:

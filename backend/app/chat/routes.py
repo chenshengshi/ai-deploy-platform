@@ -125,7 +125,7 @@ def _message_images(message: ChatMessage) -> list[str]:
         values = json.loads(message.attachments_json or "[]")
     except (TypeError, ValueError):
         return []
-    return [value for value in values if isinstance(value, str) and value.startswith("data:image/")][:3]
+    return [value for value in values if isinstance(value, str) and value.startswith("data:image/")]
 
 
 @router.post("/api/chat/sessions/{session_id}/archive")

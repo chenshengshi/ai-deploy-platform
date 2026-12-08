@@ -1411,14 +1411,14 @@ function Chat() {
     }
   };
   const addChatImages = async (files) => {
-    const selected = Array.from(files || []).slice(0, Math.max(0, 3 - images.length));
+    const selected = Array.from(files || []);
     for (const file of selected) {
       if (!/^image\/(png|jpeg|webp)$/i.test(file.type) || file.size > 3 * 1024 * 1024) {
         setMessages((items) => [...items, { who: "ai", text: "截图仅支持 PNG、JPG 或 WebP，且单张不能超过 3MB。", error: true }]);
         continue;
       }
       const image = await new Promise((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(String(reader.result)); reader.onerror = reject; reader.readAsDataURL(file); });
-      setImages((current) => current.length < 3 ? [...current, image] : current);
+      setImages((current) => [...current, image]);
     }
   };
   const send = async (messageOverride = null, intentOverride = intent, replaceMessageId = null) => {
