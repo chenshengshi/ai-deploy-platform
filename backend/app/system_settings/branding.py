@@ -23,7 +23,9 @@ def branding_out(item) -> BrandingSettingsOut:
         system_subtitle=item.system_subtitle or "应用交付平台",
         login_slogan=item.login_slogan or "一句话，把项目安全发布到服务器",
         logo_data_url=item.logo_data_url or "",
-        favicon_data_url=item.favicon_data_url or "",
+        # Kept in the response for old clients, but it now intentionally
+        # mirrors the platform logo.  There is only one brand image to manage.
+        favicon_data_url=item.logo_data_url or "",
     )
 
 
@@ -39,18 +41,18 @@ def update_branding(
     user: User = Depends(require(Role.admin)),
 ):
     allowed_image = re.compile(r"^data:image/(?:png|jpeg|webp|x-icon|vnd\.microsoft\.icon);base64,", re.I)
-    for label, value in (("Logo", body.logo_data_url), ("页签图标", body.favicon_data_url)):
-        if value and not allowed_image.match(value):
-            raise HTTPException(400, f"{label}仅支持 PNG、JPG、WebP 或 ICO 图片")
-        if value and len(value) > 2_800_000:
-            raise HTTPException(413, f"{label}不能超过 2 MB")
+    if body.logo_data_url and not allowed_image.match(body.logo_data_url):
+        raise HTTPException(400, "Logo 仅支持 PNG、JPG、WebP 或 ICO 图片")
+    if body.logo_data_url and len(body.logo_data_url) > 2_800_000:
+        raise HTTPException(413, "Logo 不能超过 2 MB")
     item = get_deployment_settings(db)
     item.system_name = body.system_name.strip()
     item.short_name = body.short_name.strip()
     item.system_subtitle = body.system_subtitle.strip()
     item.login_slogan = body.login_slogan.strip()
     item.logo_data_url = body.logo_data_url
-    item.favicon_data_url = body.favicon_data_url
+    # Clear the retired independent icon so future reads cannot diverge.
+    item.favicon_data_url = ""
     audit(db, user, "update_branding", "system", detail=item.system_name)
     db.commit()
     db.refresh(item)

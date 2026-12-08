@@ -539,7 +539,9 @@ function App() {
       icon.rel = "icon";
       document.head.appendChild(icon);
     }
-    icon.href = branding.favicon_data_url || branding.logo_data_url || defaultFavicon;
+    // The browser tab deliberately uses the same identity as the platform.
+    // Do not make administrators maintain a second, easily mismatched icon.
+    icon.href = branding.logo_data_url || defaultFavicon;
   }, [branding]);
   if (loading)
     return (
@@ -687,7 +689,7 @@ function BrandingDialog({ branding, onClose, onSaved }) {
       return;
     }
     if (file.size > maxBytes) {
-      setError(field === "favicon_data_url" ? "页签图标不能超过 300 KB" : "Logo 不能超过 1 MB");
+      setError("Logo 不能超过 1 MB");
       return;
     }
     const reader = new FileReader();
@@ -732,16 +734,10 @@ function BrandingDialog({ branding, onClose, onSaved }) {
         </div>
         <div className="branding-images">
           <div>
-            <b>平台 Logo</b><span>用于登录页和左侧导航，推荐正方形透明 PNG</span>
+            <b>平台 Logo</b><span>用于登录页、左侧导航和浏览器页签，推荐正方形透明 PNG</span>
             <div className="branding-image-preview"><BrandLogo branding={form} /></div>
             <label className="ghost button"><Upload />选择图片<input type="file" accept="image/png,image/jpeg,image/webp" onChange={chooseImage("logo_data_url", 1024 * 1024)} /></label>
             {form.logo_data_url && <button className="ghost" onClick={() => setForm({ ...form, logo_data_url: "" })}>恢复默认</button>}
-          </div>
-          <div>
-            <b>浏览器页签图标</b><span>推荐 32×32 PNG 或 ICO</span>
-            <div className="branding-image-preview favicon"><img src={form.favicon_data_url || defaultFavicon} alt="页签图标预览" /></div>
-            <label className="ghost button"><Upload />选择图标<input type="file" accept="image/png,image/x-icon,image/vnd.microsoft.icon" onChange={chooseImage("favicon_data_url", 300 * 1024)} /></label>
-            {form.favicon_data_url && <button className="ghost" onClick={() => setForm({ ...form, favicon_data_url: "" })}>恢复默认</button>}
           </div>
         </div>
       </div>
@@ -7148,7 +7144,7 @@ function AppearanceSettings({ notify }) {
   return (
     <>
       <div className="toolbar">
-        <div><h2>外观设置</h2><p>统一管理系统名称、侧栏 Logo、登录页和浏览器图标</p></div>
+        <div><h2>外观设置</h2><p>统一管理系统名称、平台 Logo 与登录页展示</p></div>
         <button className="primary" onClick={() => setEditing(true)}><Settings />编辑外观</button>
       </div>
       <div className="appearance-preview-grid">
@@ -7161,8 +7157,8 @@ function AppearanceSettings({ notify }) {
         </section>
         <section className="panel appearance-browser-preview">
           <span>浏览器页签</span>
-          <div><img src={branding.favicon_data_url || branding.logo_data_url || defaultFavicon} alt="页签图标" /><b>{branding.system_name}</b></div>
-          <small>复杂 Logo 不适合作为小图标，可单独上传 32×32 PNG 或 ICO。</small>
+          <div><img src={branding.logo_data_url || defaultFavicon} alt="平台 Logo" /><b>{branding.system_name}</b></div>
+          <small>浏览器页签自动使用平台 Logo，无需单独维护图标。</small>
         </section>
         <section className="panel appearance-login-preview">
           <span>登录页文字</span>
@@ -7170,7 +7166,7 @@ function AppearanceSettings({ notify }) {
           <small>{branding.login_slogan}</small>
         </section>
       </div>
-      <div className="alert info">透明 Logo 会自动放在白色卡片中显示，避免与侧栏品牌色冲突；Logo 与页签图标相互独立。</div>
+      <div className="alert info">透明 Logo 会自动放在白色卡片中显示，避免与侧栏品牌色冲突；浏览器页签会同步使用同一 Logo。</div>
       {editing && <BrandingDialog branding={branding} onClose={() => setEditing(false)} onSaved={(value) => {
         setBranding(value);
         setEditing(false);

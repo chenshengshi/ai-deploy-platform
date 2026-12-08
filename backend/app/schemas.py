@@ -427,6 +427,7 @@ class BrandingSettingsIn(BaseModel):
     system_subtitle: str = Field(default="应用交付平台", max_length=120)
     login_slogan: str = Field(default="一句话，把项目安全发布到服务器", max_length=200)
     logo_data_url: str = Field(default="", max_length=1_500_000)
+    # Legacy compatibility only.  Browser tabs now reuse logo_data_url.
     favicon_data_url: str = Field(default="", max_length=500_000)
 
 
