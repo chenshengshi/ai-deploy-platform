@@ -48,6 +48,9 @@ export function projectCardState(project, deployments, startingIds = new Set(), 
   const starting = records.find((item) => startingIds.has(item.id));
   if (starting) return { kind: "working", label: "启动中", action: "启动中", deployment: starting };
   const pending = records.find((item) => ["queued", "running"].includes(item.status));
+  const pendingLabel = pending?.status === "queued"
+    ? "等待部署"
+    : (typeof pending?.progress === "number" ? `部署中 ${pending.progress}%` : "部署中");
   const active = records.find((item) => item.status === "success");
   const latest = records[0];
   const sourceWorking = ["queued", "pulling", "analyzing", "running"].includes(source.phase);
@@ -58,8 +61,8 @@ export function projectCardState(project, deployments, startingIds = new Set(), 
   if (latest?.status === "failed" && active) return { kind: "online", label: "运行中", secondaryLabel: "新版发布失败", secondaryKind: "error", secondaryAction: "查看原因", secondaryDeployment: latest, action: "访问", deployment: active };
   if (source.phase === "failed" && active) return { kind: "online", label: "运行中", secondaryLabel: "新版分析失败", secondaryKind: "error", secondaryAction: "查看原因", secondaryScope: "source", action: "访问", deployment: active };
   if (sourceWorking) return { kind: "working", label: source.phase === "analyzing" ? source.label : `${source.label} ${sourceProgress}%`, action: "查看进度" };
-  if (pending && active) return { kind: "online", label: "运行中", secondaryLabel: pending.status === "queued" ? "新版等待" : `新版 ${Number(pending.progress || 0)}%`, secondaryKind: "working", action: "访问", deployment: active, pendingDeployment: pending };
-  if (pending) return { kind: "working", label: pending.status === "queued" ? "等待部署" : `部署中 ${Number(pending.progress || 0)}%`, action: "查看进度", deployment: pending };
+  if (pending && active) return { kind: "online", label: "运行中", secondaryLabel: pending.status === "queued" ? "新版等待" : (typeof pending.progress === "number" ? `新版 ${pending.progress}%` : "新版发布中"), secondaryKind: "working", action: "访问", deployment: active, pendingDeployment: pending };
+  if (pending) return { kind: "working", label: pendingLabel, action: "查看进度", deployment: pending };
   if (active) return { kind: "online", label: "运行中", action: "访问", deployment: active };
   const stopped = records.find((item) => item.status === "stopped" && item.release && item.access_url);
   if (stopped) return { kind: "stopped", label: "已停止", action: "重新启用", deployment: stopped };

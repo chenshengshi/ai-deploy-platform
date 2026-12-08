@@ -113,6 +113,7 @@ export function DeploymentTable({ items, onSelect, onDelete, onDomain, selectedI
         <tbody>
           {items.map((x) => {
             const canDelete = ["failed", "stopped"].includes(x.status);
+            const hasProgress = typeof x.progress === "number";
             return (
               <tr key={x.id} onClick={() => onSelect?.(x)}>
                 {selectable && (
@@ -150,10 +151,10 @@ export function DeploymentTable({ items, onSelect, onDelete, onDomain, selectedI
                 <td className="deployment-state-col">
                   <div className="deployment-status">
                     <Badge status={x.status} />
-                    {["queued", "running"].includes(x.status) && <>
-                      <div className="mini-progress"><i style={{ width: `${x.progress || 0}%` }} /></div>
-                      <small>{x.progress || 0}%</small>
-                    </>}
+                    {["queued", "running"].includes(x.status) && (hasProgress ? <>
+                      <div className="mini-progress"><i style={{ width: `${x.progress}%` }} /></div>
+                      <small>{x.progress}%</small>
+                    </> : <small>处理中</small>)}
                   </div>
                 </td>
                 <td className="deployment-address-col">

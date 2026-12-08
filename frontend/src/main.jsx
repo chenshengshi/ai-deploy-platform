@@ -4482,7 +4482,7 @@ function Deployments() {
     [bulkBusy, setBulkBusy] = useState(false),
     [bulkDialog, setBulkDialog] = useState(null),
     [toast, setToast] = useState(null);
-  const load = () => api("/deployments").then((next) => {
+  const load = () => api("/deployments?summary=true").then((next) => {
     setItems(next);
     return next;
   });

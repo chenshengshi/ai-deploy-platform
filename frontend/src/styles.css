@@ -5277,6 +5277,8 @@ tbody tr:last-child td {
   border-radius: 16px;
   background: #fff;
   box-shadow: 0 8px 24px rgba(25, 42, 70, 0.05);
+  content-visibility: auto;
+  contain-intrinsic-size: 250px;
 }
 .deployment-record-table {
   position: relative;

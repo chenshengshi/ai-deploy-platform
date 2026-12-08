@@ -162,7 +162,7 @@ def _deploy(
     return item
 
 
-def _deployment_list_item(item: Deployment) -> dict:
+def _deployment_list_item(item: Deployment, projects: dict[str, Project], nodes: dict[str, Node]) -> dict:
     """Small, log-free payload for the project-card list.
 
     ``deployment_view`` intentionally does fairly deep log parsing for the
@@ -171,6 +171,8 @@ def _deployment_list_item(item: Deployment) -> dict:
     accumulate.  The cards only need these persisted fields; the full view is
     still fetched as soon as a user opens a release.
     """
+    project, node = projects.get(item.project_id), nodes.get(item.node_id)
+    node_address = (node.public_address or node.host) if node else ""
     return {
         "id": item.id,
         "project_id": item.project_id,
@@ -189,9 +191,17 @@ def _deployment_list_item(item: Deployment) -> dict:
         "created_at": item.created_at,
         "started_at": item.started_at,
         "finished_at": item.finished_at,
-        # Progress is derived from the detailed log.  A running list card can
-        # remain accurate without forcing every historical log to be parsed.
-        "progress": 0,
+        # Progress is derived from the detailed log.  Keep it absent here
+        # rather than pretending every running release is at 0%.
+        "progress": None,
+        "project_name": project.name if project else "未知项目",
+        "project_slug": project.slug if project else "",
+        "project_domain": project.domain if project else None,
+        "node_name": node.name if node else "未知节点",
+        "node_address": node.host if node else "",
+        "node_access_url": f"http://{node_address}:{item.host_port}" if node_address and item.host_port else None,
+        "platform_access_url": item.access_url,
+        "service_ports": [],
     }
 
 
@@ -231,7 +241,11 @@ def list_deployments(
         deployments.extend(item for item in summary_rows if item.id not in known_ids)
         deployments.sort(key=lambda item: item.created_at, reverse=True)
     if summary:
-        return [_deployment_list_item(item) for item in deployments]
+        project_ids = {item.project_id for item in deployments}
+        node_ids = {item.node_id for item in deployments}
+        projects = {project.id: project for project in db.scalars(select(Project).where(Project.id.in_(project_ids))).all()} if project_ids else {}
+        nodes = {node.id: node for node in db.scalars(select(Node).where(Node.id.in_(node_ids))).all()} if node_ids else {}
+        return [_deployment_list_item(item, projects, nodes) for item in deployments]
 
     ids = [item.id for item in deployments]
     requester_ids = {item.requested_by for item in deployments}
