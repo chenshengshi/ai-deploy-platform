@@ -26,6 +26,18 @@ class ChatSupportTests(unittest.TestCase):
 
         self.assertIs(result, allowed)
 
+    def test_git_error_url_with_trailing_quote_does_not_break_chat(self):
+        db = MagicMock()
+        db.scalars.return_value.all.return_value = []
+
+        result = deployment_from_message_url(
+            db,
+            "fatal: could not read Username for 'http://125.77.188.134:8088': No such device or address",
+            lambda _project_id: True,
+        )
+
+        self.assertIsNone(result)
+
     def test_blank_frontend_detects_html_returned_for_javascript(self):
         def response(url, content_type, text=""):
             return httpx.Response(200, headers={"content-type": content_type}, text=text, request=httpx.Request("GET", url))

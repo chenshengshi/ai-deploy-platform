@@ -26,11 +26,22 @@ def deployment_from_message_url(
         Deployment.access_url.is_not(None),
     ).order_by(Deployment.created_at.desc())).all()
     for raw_url in urls:
-        requested = urlsplit(raw_url.rstrip("/）)]}"))
-        for deployment in deployments:
-            stored = urlsplit(deployment.access_url or "")
+        # URLs copied from logs are frequently followed by shell quotes or
+        # punctuation, e.g. ``http://host:8088':``.  They are evidence, not
+        # necessarily a platform access URL, so an invalid port must simply
+        # be ignored instead of failing the whole chat request.
+        cleaned_url = raw_url.rstrip("/）)]}>\\\"'`.,;:!?，。；：！？、】【」』")
+        try:
+            requested = urlsplit(cleaned_url)
             requested_port = requested.port or (443 if requested.scheme == "https" else 80)
-            stored_port = stored.port or (443 if stored.scheme == "https" else 80)
+        except ValueError:
+            continue
+        for deployment in deployments:
+            try:
+                stored = urlsplit(deployment.access_url or "")
+                stored_port = stored.port or (443 if stored.scheme == "https" else 80)
+            except ValueError:
+                continue
             if (
                 stored.scheme.lower() == requested.scheme.lower()
                 and stored.hostname == requested.hostname
