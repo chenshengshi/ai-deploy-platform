@@ -9,7 +9,7 @@ from pathlib import Path
 from datetime import datetime
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, UploadFile
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from ..audit import audit
@@ -75,6 +75,17 @@ def _owner(db: Session, token) -> User:
     if not user or not user.active or user.role not in {Role.admin, Role.deployer}:
         raise HTTPException(409, "该 Token 的创建用户不可用于发布，请重新创建 Token")
     return user
+
+
+def _ensure_project_name_available(db: Session, project_name: str, current_project_id: str | None = None) -> str:
+    """Keep open-API project names consistent with browser-created projects."""
+    normalized_name = project_name.strip()
+    query = select(Project.id).where(func.lower(Project.name) == normalized_name.casefold())
+    if current_project_id:
+        query = query.where(Project.id != current_project_id)
+    if db.scalar(query):
+        raise HTTPException(409, "项目名称已存在，请使用其他项目名称")
+    return normalized_name
 
 
 def _source_link(db: Session, external_project_id: str, project: Project, token) -> OpenApiProjectLink:
@@ -157,9 +168,10 @@ async def submit_archive_deployment(
         link = None
     if link and project:
         _require_link_owner(db, link, token)
+    project_name = _ensure_project_name_available(db, project_name, project.id if project else None)
     if not project:
         project = Project(
-            name=project_name.strip(), slug=project_slug(external_project_id),
+            name=project_name, slug=project_slug(external_project_id),
             source_type=SourceType.upload, owner_id=owner.id,
         )
         db.add(project)
@@ -167,7 +179,7 @@ async def submit_archive_deployment(
         _source_link(db, external_project_id, project, token)
         db.commit()
     else:
-        project.name = project_name.strip()
+        project.name = project_name
         _source_link(db, external_project_id, project, token)
         db.commit()
     # Reuse the browser upload path so ZIP safety and source-version retention
@@ -204,16 +216,17 @@ def submit_image_deployment(
         link = None
     if link and project:
         _require_link_owner(db, link, token)
+    project_name = _ensure_project_name_available(db, body.project_name, project.id if project else None)
     if not project:
         project = Project(
-            name=body.project_name.strip(), slug=project_slug(external_project_id),
+            name=project_name, slug=project_slug(external_project_id),
             source_type=SourceType.upload, owner_id=owner.id,
         )
         db.add(project)
         db.flush()
         _source_link(db, external_project_id, project, token)
     else:
-        project.name = body.project_name.strip()
+        project.name = project_name
         _source_link(db, external_project_id, project, token)
     save_image_source(project, image, body.container_port, body.environment)
     job = OpenApiDeploymentJob(token_id=token.id, project_id=project.id, node_id=node.id)
@@ -246,13 +259,14 @@ async def submit_image_archive(
         link = None
     if link and project:
         _require_link_owner(db, link, token)
+    project_name = _ensure_project_name_available(db, project_name, project.id if project else None)
     if not project:
-        project = Project(name=project_name.strip(), slug=project_slug(external_project_id), source_type=SourceType.upload, owner_id=owner.id)
+        project = Project(name=project_name, slug=project_slug(external_project_id), source_type=SourceType.upload, owner_id=owner.id)
         db.add(project)
         db.flush()
         _source_link(db, external_project_id, project, token)
     else:
-        project.name = project_name.strip()
+        project.name = project_name
         _source_link(db, external_project_id, project, token)
     archive_path, image = await _save_image_archive(project.id, archive)
     save_image_source(project, image, container_port, {}, archive_path)

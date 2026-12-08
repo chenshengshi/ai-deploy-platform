@@ -47,6 +47,26 @@ class OpenApiContractTests(unittest.TestCase):
         self.assertEqual(project_slug("数灵应用工坊 / 我的应用"), project_slug("数灵应用工坊 / 我的应用"))
         self.assertRegex(project_slug("数灵应用工坊 / 我的应用"), r"^studio-[a-f0-9]{16}$")
 
+    def test_open_api_rejects_a_project_name_owned_by_another_project(self):
+        class Session:
+            def scalar(self, *_args, **_kwargs):
+                return "other-project-id"
+
+        with self.assertRaises(HTTPException) as raised:
+            deployment_routes._ensure_project_name_available(Session(), " 已有项目 ")
+        self.assertEqual(raised.exception.status_code, 409)
+        self.assertEqual(raised.exception.detail, "项目名称已存在，请使用其他项目名称")
+
+    def test_open_api_keeps_the_existing_name_when_there_is_no_other_owner(self):
+        class Session:
+            def scalar(self, *_args, **_kwargs):
+                return None
+
+        self.assertEqual(
+            deployment_routes._ensure_project_name_available(Session(), " 当前项目 ", "current-project-id"),
+            "当前项目",
+        )
+
     def test_open_api_default_node_uses_the_shared_selector(self):
         configured = Node(id="node-default", name="默认", host="10.0.0.1", enabled=True)
 
