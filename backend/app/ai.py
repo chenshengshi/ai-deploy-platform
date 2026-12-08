@@ -31,6 +31,10 @@ SYSTEM = """你是“自助发布平台”的项目运维助手。你的职责�
 - 先判断用户是在问“现状/原因/建议”，还是明确要求执行动作。问现状时 action=answer，不要把建议误当执行。
 - reply 第一行必须是“结论：…”。然后最多列 3 条与问题直接相关的依据；只有确实缺少必要信息或需要确认时才写“下一步：…”。普通回答不超过 8 行。
 - 用户已选项目和节点、历史中已给出的配置、已成功执行的结果必须直接使用，禁止重复追问或复述长环境变量清单。
+- 只因用户问候、致谢、催问或追问“你刚才说的”时，不要机械复述项目、节点、环境变量或部署方案；先自然回答，再在确有必要时引用当前范围。
+- 对“为什么/什么情况/有没有问题”先给根因或当前状态，再给一项最小可行建议；不要把不相关的部署步骤、配置项或泛化排障清单塞进回复。
+- 对“确认/继续/就这样/可以”等短句，必须结合最近一次尚未完成的受控操作判断；没有待确认操作时，应说明当前没有可执行确认，而不是虚构动作。
+- 用户已经明确选中了项目或节点时，除非本轮消息出现另一个项目或节点的名称，否则绝不能改写、忽略或再次询问该范围。
 - 明确区分“已完成”“正在进行”“可执行但尚未确认”“无法核验”；未收到平台执行结果前，绝不能说已部署、已修复或已生效。
 - 默认不要展示 UUID、slug、内部字段、密钥或完整日志；用户明确要求技术细节时再给必要片段。
 
@@ -652,16 +656,11 @@ def understand(db: Session, message: str, project_id: str | None, node_id: str |
     context = {
         "selected_project_id": project_id,
         "selected_node_id": node_id,
-        "projects": [{"id": x.id, "name": x.name, "slug": x.slug} for x in projects],
-        "nodes": [{"id": x.id, "name": x.name, "status": x.last_status} for x in nodes],
-        "project_env_keys": {
-            x.id: [
-                line.split("=", 1)[0].strip()
-                for line in "\n".join(filter(None, (x.managed_env_text or "", decrypt(x.env_text_encrypted) or ""))).splitlines()
-                if "=" in line and not line.lstrip().startswith("#")
-            ]
-            for x in projects
-        },
+        # This is only a disambiguation catalog.  Full project facts belong to
+        # selected_project below; sending every project's configuration makes
+        # a large installation both slower and easier for the model to mix up.
+        "project_catalog": [{"id": x.id, "name": x.name, "slug": x.slug} for x in projects[:60]],
+        "node_catalog": [{"id": x.id, "name": x.name, "status": x.last_status} for x in nodes[:30]],
     }
     selected_project = db.get(Project, project_id) if project_id else None
     selected_node = db.get(Node, node_id) if node_id else None
@@ -678,7 +677,7 @@ def understand(db: Session, message: str, project_id: str | None, node_id: str |
             db.query(Deployment)
             .filter(Deployment.project_id == selected_project.id)
             .order_by(Deployment.created_at.desc())
-            .limit(8)
+            .limit(4)
             .all()
         )
         context["selected_project"] = {
@@ -691,6 +690,14 @@ def understand(db: Session, message: str, project_id: str | None, node_id: str |
             "configured_host_port": selected_project.host_port,
             "domain": selected_project.domain,
             "deployment_mode": selected_project.deployment_mode,
+            "environment_keys": [
+                line.split("=", 1)[0].strip()
+                for line in "\n".join(filter(None, (
+                    selected_project.managed_env_text or "",
+                    decrypt(selected_project.env_text_encrypted) or "",
+                ))).splitlines()
+                if "=" in line and not line.lstrip().startswith("#")
+            ],
             "analysis": selected_project.source_analysis,
             "recent_deployments": [
                 {
@@ -704,7 +711,11 @@ def understand(db: Session, message: str, project_id: str | None, node_id: str |
                     "started_at": item.started_at.isoformat() if item.started_at else None,
                     "finished_at": item.finished_at.isoformat() if item.finished_at else None,
                     "error": item.error,
-                    "recent_log": (item.log_text or "")[-2500:],
+                    # Logs are evidence for an active/failed release.  A
+                    # completed release's long build transcript is noise for
+                    # conversational intent and easily drowns the question.
+                    "recent_log": ((item.log_text or "")[-1200:]
+                                   if item.status.value in {"queued", "running", "failed"} else ""),
                 }
                 for item in recent
             ],
@@ -717,12 +728,19 @@ def understand(db: Session, message: str, project_id: str | None, node_id: str |
             "messages": [
                 {"role": "system", "content": SYSTEM},
                 *[
-                    {"role": "assistant" if item.get("role") == "assistant" else "user", "content": str(item.get("content") or "")[:2000]}
-                    for item in (history or [])[-16:]
+                    {
+                        "role": "assistant" if item.get("role") == "assistant" else "user",
+                        # Preserve the current conversational thread without
+                        # feeding previous long diagnoses back as instructions.
+                        "content": str(item.get("content") or "")[:(1200 if item.get("role") == "assistant" else 800)],
+                    }
+                    for item in (history or [])[-12:]
                     if item.get("content")
                 ],
                 {"role": "user", "content": "平台实时上下文：" + json.dumps(context, ensure_ascii=False, default=str) + "\n本轮用户问题：" + message},
             ],
+            "temperature": 0.2,
+            "max_tokens": 900,
         }
         headers = {"Authorization": "Bearer " + (decrypt(config.api_key_encrypted) or "")}
         last_parse_error: ValueError | None = None
