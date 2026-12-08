@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import json
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
@@ -112,10 +113,19 @@ def chat_session_messages(session_id: str, db: Session = Depends(get_db), user: 
         "session": chat_session_dict(db, session),
         "messages": [
             {"id": item.id, "role": item.role, "content": item.content, "action": item.action,
-             "deployment_id": item.deployment_id, "elapsed_ms": item.elapsed_ms, "created_at": item.created_at}
+             "deployment_id": item.deployment_id, "elapsed_ms": item.elapsed_ms,
+             "images": _message_images(item), "created_at": item.created_at}
             for item in messages
         ],
     }
+
+
+def _message_images(message: ChatMessage) -> list[str]:
+    try:
+        values = json.loads(message.attachments_json or "[]")
+    except (TypeError, ValueError):
+        return []
+    return [value for value in values if isinstance(value, str) and value.startswith("data:image/")][:3]
 
 
 @router.post("/api/chat/sessions/{session_id}/archive")

@@ -1801,6 +1801,8 @@ tbody tr:last-child td {
   transform: translateY(-1px);
 }
 .chat-upload-project svg { width: 15px; height: 15px; stroke-width: 2.2; }
+.chat-message-images{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:7px;margin:0 0 8px}.chat-message-images img{display:block;max-width:230px;max-height:180px;object-fit:contain;border-radius:10px;border:1px solid #ffffff52;background:#fff}
+.chat-image-upload{display:grid;place-items:center;flex:0 0 38px;height:38px;margin:0 5px 18px 0;border:1px solid #d9d5ff;border-radius:10px;color:#6257e8;cursor:pointer}.chat-image-upload:hover{background:#f0efff}.chat-image-upload svg{width:18px}.chat-image-upload input{display:none}.chat-image-drafts{position:absolute;left:13px;bottom:calc(100% + 5px);display:flex;gap:8px}.chat-image-drafts span{position:relative;display:block}.chat-image-drafts img{display:block;width:56px;height:42px;object-fit:cover;border:1px solid #d9d5ff;border-radius:7px}.chat-image-drafts button{position:absolute;right:-5px;top:-5px;display:grid;place-items:center;width:16px;height:16px;padding:0;border:0;border-radius:50%;background:#263148;color:white;cursor:pointer}.chat-image-drafts button svg{width:10px}.composer{position:relative}
 .context .hint-card { margin-top: 12px; padding: 10px; }
 .context .hint-card b { font-size: 12px; }
 .context .hint-card p { font-size: 10.5px; line-height: 1.5; }

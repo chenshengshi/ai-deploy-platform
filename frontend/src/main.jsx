@@ -33,6 +33,7 @@ import {
   LoaderCircle,
   LogOut,
   MessageSquareText,
+  ImagePlus,
   Network,
   Pencil,
   Play,
@@ -991,6 +992,7 @@ function UserChatMessage({ message, canEdit, editing, editText, onEditText, onEd
         <div><button type="button" className="ghost" onClick={onCancelEdit}>取消</button><button type="button" className="primary" disabled={!editText.trim()} onClick={onEdit}>发送</button></div>
       </div> : <>
         <div className="message-user-bubble">
+          {message.images?.length > 0 && <div className="chat-message-images">{message.images.map((image, index) => <img key={index} src={image} alt={`用户截图 ${index + 1}`} />)}</div>}
           <MemoChatMessageContent text={message.text} />
         </div>
         <div className="message-user-meta">
@@ -1012,6 +1014,7 @@ function Chat() {
     [aiConfig, setAiConfig] = useState(""),
     [defaultAiConfig, setDefaultAiConfig] = useState(""),
     [text, setText] = useState(""),
+    [images, setImages] = useState([]),
     [busy, setBusy] = useState(false),
     [aiElapsed, setAiElapsed] = useState(0),
     [showUpload, setShowUpload] = useState(false),
@@ -1340,6 +1343,7 @@ function Chat() {
           id: item.id,
           who: item.role === "assistant" ? "ai" : "user",
           text: item.content,
+          images: item.images || [],
           deployment: item.deployment_id,
           action: item.action,
           projectId: data.session.project_id,
@@ -1406,9 +1410,22 @@ function Chat() {
       setSessionBusy(false);
     }
   };
+  const addChatImages = async (files) => {
+    const selected = Array.from(files || []).slice(0, Math.max(0, 3 - images.length));
+    for (const file of selected) {
+      if (!/^image\/(png|jpeg|webp)$/i.test(file.type) || file.size > 3 * 1024 * 1024) {
+        setMessages((items) => [...items, { who: "ai", text: "截图仅支持 PNG、JPG 或 WebP，且单张不能超过 3MB。", error: true }]);
+        continue;
+      }
+      const image = await new Promise((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(String(reader.result)); reader.onerror = reject; reader.readAsDataURL(file); });
+      setImages((current) => current.length < 3 ? [...current, image] : current);
+    }
+  };
   const send = async (messageOverride = null, intentOverride = intent, replaceMessageId = null) => {
     const msg = String(messageOverride ?? text).trim();
-    if (!msg || busy) return;
+    if ((!msg && !images.length) || busy) return;
+    const effectiveMessage = msg || "请分析这张截图";
+    const outgoingImages = replaceMessageId ? [] : images;
     const conversationEpoch = conversationEpochRef.current;
     const requestedSessionId = sessionId;
     const controller = new AbortController();
@@ -1420,14 +1437,15 @@ function Chat() {
       && selectedSessionRef.current === requestedSessionId
     );
     setText("");
+    setImages([]);
     if (replaceMessageId) {
       setMessages((items) => {
         const index = items.findIndex((item) => item.id === replaceMessageId);
         if (index < 0) return items;
-        return items.slice(0, index + 1).map((item, itemIndex) => itemIndex === index ? { ...item, text: msg } : item);
+        return items.slice(0, index + 1).map((item, itemIndex) => itemIndex === index ? { ...item, text: effectiveMessage } : item);
       });
     } else {
-      setMessages((x) => [...x, { who: "user", text: msg, createdAt: new Date().toISOString() }]);
+      setMessages((x) => [...x, { who: "user", text: effectiveMessage, images: outgoingImages, createdAt: new Date().toISOString() }]);
     }
     setBusy(true);
     try {
@@ -1435,7 +1453,8 @@ function Chat() {
         method: "POST",
         signal: controller.signal,
         body: JSON.stringify({
-          message: msg,
+          message: effectiveMessage,
+          images: outgoingImages,
           project_id: project || null,
           node_id: node || null,
           ai_config_id: aiConfig || null,
@@ -1477,7 +1496,7 @@ function Chat() {
         && ["deploy", "existing_deployment", "repair_deploy"].includes(r.action),
       );
       setMessages((x) => [
-        ...x.map((item) => (!replaceMessageId && item.who === "user" && !item.id && item.text === msg
+        ...x.map((item) => (!replaceMessageId && item.who === "user" && !item.id && item.text === effectiveMessage
           ? { ...item, id: r.user_message_id || item.id }
           : item)),
         {
@@ -1665,6 +1684,7 @@ function Chat() {
             <div ref={messagesEndRef} />
           </div>
           <div className="composer">
+            {images.length > 0 && <div className="chat-image-drafts">{images.map((image, index) => <span key={index}><img src={image} alt={`待发送截图 ${index + 1}`} /><button type="button" onClick={() => setImages((items) => items.filter((_, itemIndex) => itemIndex !== index))}><X /></button></span>)}</div>}
             <textarea
               ref={textareaRef}
               placeholder="例如：把这个项目部署到测试服务器"
@@ -1677,9 +1697,10 @@ function Chat() {
                 }
               }}
             />
+            <label className="chat-image-upload" title="上传错误截图"><ImagePlus /><input type="file" accept="image/png,image/jpeg,image/webp" multiple onChange={(event) => { addChatImages(event.target.files).catch(() => {}); event.target.value = ""; }} /></label>
             <button
               className={`primary ${currentSessionBusy ? "is-stop" : ""}`}
-              disabled={busy ? !currentSessionBusy : !text.trim()}
+              disabled={busy ? !currentSessionBusy : (!text.trim() && !images.length)}
               title={currentSessionBusy ? "停止回答" : busy ? "其他会话正在回答" : "发送"}
               onClick={currentSessionBusy ? stopAnswer : () => send()}
             >
@@ -5662,20 +5683,6 @@ function DeploymentDetail({ item, onClose, onConfigureDomain, onChanged }) {
             <p>{aiFollowup?.summary || "正在读取日志并判断当前状态..."}</p>
             {aiFollowup?.evidence?.[0] && (
               <div className="ai-diagnostic-evidence"><b>定位依据：</b>{aiFollowup.evidence[0]}</div>
-            )}
-            {(diagnosticAdvice || diagnosticFixPlan.length) && (
-              <details className="ai-diagnostic-details">
-                <summary>查看修复方案</summary>
-                {diagnosticAdvice && !adviceRepeatedInPlan && <div>{diagnosticAdvice}</div>}
-                {diagnosticFixPlan.length > 0 && (
-                  <ol>
-                    {diagnosticFixPlan.map((step, index) => <li key={`${index}-${step}`}>{step}</li>)}
-                  </ol>
-                )}
-              </details>
-            )}
-            {aiFollowup?.next_step && (
-              <div className="ai-diagnostic-next"><b>下一步处理：</b>{aiFollowup.next_step}</div>
             )}
           </div>
         </div>

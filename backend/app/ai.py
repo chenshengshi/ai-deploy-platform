@@ -645,7 +645,7 @@ def analyze_delete_scope(db: Session, inventory: dict, use_ai: bool = True) -> d
         return {**fallback, "unavailable": True}
 
 
-def understand(db: Session, message: str, project_id: str | None, node_id: str | None, ai_config_id: str | None = None, history: list[dict[str, str]] | None = None) -> dict:
+def understand(db: Session, message: str, project_id: str | None, node_id: str | None, ai_config_id: str | None = None, history: list[dict[str, str]] | None = None, images: list[str] | None = None) -> dict:
     config = db.get(AiConfig, ai_config_id) if ai_config_id else None
     if config and not config.enabled:
         config = None
@@ -722,6 +722,12 @@ def understand(db: Session, message: str, project_id: str | None, node_id: str |
         }
     if config and config.api_key_encrypted:
         url = config.base_url.rstrip("/") + "/chat/completions"
+        question_content: str | list[dict] = "平台实时上下文：" + json.dumps(context, ensure_ascii=False, default=str) + "\n本轮用户问题：" + message
+        if images:
+            question_content = [
+                {"type": "text", "text": question_content + "\n用户附上了截图。请只根据截图中可见的文字、状态和当前平台上下文诊断；看不清的内容要明确说明。"},
+                *[{"type": "image_url", "image_url": {"url": image, "detail": "high"}} for image in images],
+            ]
         payload = {
             "model": config.model,
             "response_format": {"type": "json_object"},
@@ -737,7 +743,7 @@ def understand(db: Session, message: str, project_id: str | None, node_id: str |
                     for item in (history or [])[-12:]
                     if item.get("content")
                 ],
-                {"role": "user", "content": "平台实时上下文：" + json.dumps(context, ensure_ascii=False, default=str) + "\n本轮用户问题：" + message},
+                {"role": "user", "content": question_content},
             ],
             "temperature": 0.2,
             "max_tokens": 900,

@@ -308,6 +308,9 @@ class ChatMessage(Base):
     action: Mapped[str | None] = mapped_column(String(64), nullable=True)
     deployment_id: Mapped[str | None] = mapped_column(ForeignKey("deployments.id", ondelete="SET NULL"), nullable=True)
     elapsed_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # Screenshot evidence belongs to the message and is removed with it when
+    # the conversation is deleted.
+    attachments_json: Mapped[str] = mapped_column(Text, default="[]")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     session: Mapped[ChatSession] = relationship(back_populates="messages")
 

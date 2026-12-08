@@ -500,6 +500,9 @@ class ProxyConfigOut(BaseModel):
 
 class ChatIn(BaseModel):
     message: str
+    # Screenshot data URLs. The server validates MIME type, count and size
+    # before forwarding them to an OpenAI-compatible vision model.
+    images: list[str] = Field(default_factory=list, max_length=3)
     project_id: str | None = None
     node_id: str | None = None
     ai_config_id: str | None = None

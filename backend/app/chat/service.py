@@ -49,16 +49,15 @@ def _source_failure_reply(project: Project | None, message: str) -> str | None:
     long pasted terminal log, and gives short follow-up questions the same
     project context.
     """
-    if not project:
-        return None
-    state = project.source_analysis or {}
+    state = project.source_analysis or {} if project else {}
     phase = str(state.get("phase") or state.get("status") or "")
     error = str(state.get("error") or state.get("message") or "").strip()
     question = normalize_message(message).lower()
     source_terms = ("拉取", "源码", "git", "克隆", "报错", "错误", "失败", "原因", "什么意思", "怎么处理")
-    if phase != "failed" or not error or not any(term in question for term in source_terms):
+    pasted_auth_error = "could not read username" in question or "authentication failed" in question
+    if not pasted_auth_error and (not project or phase != "failed" or not error or not any(term in question for term in source_terms)):
         return None
-    lower = error.lower()
+    lower = f"{error}\n{question}".lower()
     if "could not read username" in lower or "authentication" in lower or "authentication failed" in lower:
         reason = "仓库需要身份认证，但平台拉取时没有拿到可用的 Git 凭据。"
         next_step = "在“源码管理”编辑仓库地址或分支，选择正确的 Git 凭据后点击“拉取代码”。"
@@ -72,7 +71,26 @@ def _source_failure_reply(project: Project | None, message: str) -> str | None:
         detail = error.splitlines()[-1][:220]
         reason = f"源码拉取或分析未完成：{detail}"
         next_step = "在“源码管理”检查仓库地址、分支和访问凭据后重新拉取。"
-    return f"结论：{reason}\n关键依据：项目“{project.name}”当前源码分析状态为失败。\n下一步：{next_step}"
+    evidence = f"项目“{project.name}”当前源码分析状态为失败。" if project and phase == "failed" else "你粘贴的 Git 日志中包含身份认证失败。"
+    return f"结论：{reason}\n关键依据：{evidence}\n下一步：{next_step}"
+
+
+def _validated_chat_images(images: list[str]) -> list[str]:
+    """Accept only small image data URLs as screenshot evidence."""
+    accepted: list[str] = []
+    for value in images[:3]:
+        raw = str(value or "")
+        match = re.match(r"^data:image/(png|jpeg|webp);base64,([A-Za-z0-9+/=\\s]+)$", raw, re.I)
+        if not match:
+            raise HTTPException(422, "截图仅支持 PNG、JPG 或 WebP 格式")
+        try:
+            binary = base64.b64decode(match.group(2), validate=True)
+        except Exception as exc:
+            raise HTTPException(422, "截图数据无效，请重新选择图片") from exc
+        if not binary or len(binary) > 3 * 1024 * 1024:
+            raise HTTPException(422, "单张截图不能超过 3MB")
+        accepted.append(f"data:image/{match.group(1).lower()};base64,{base64.b64encode(binary).decode()}")
+    return accepted
 
 def chat_service(
     body: ChatIn,
@@ -88,6 +106,7 @@ def chat_service(
     validate_external_integrations_for_deploy,
 ):
     chat_started = time.perf_counter()
+    images = _validated_chat_images(body.images)
     session = chat_session_for_user(db, body.session_id, user) if body.session_id else None
     requested_ai = db.get(AiConfig, body.ai_config_id) if body.ai_config_id else None
     if requested_ai and not requested_ai.enabled:
@@ -133,6 +152,7 @@ def chat_service(
             raise HTTPException(404, "要修改的消息不存在或不可编辑")
         user_message = history_rows[target_index]
         user_message.content = body.message
+        user_message.attachments_json = json.dumps(images, ensure_ascii=False)
         # The following answers were generated from the old wording.  Remove
         # only conversational records; already started deployments/audits are
         # deliberately never rolled back by editing text.
@@ -140,7 +160,10 @@ def chat_service(
             db.delete(item)
         session.pending_intent = None
     else:
-        user_message = ChatMessage(session_id=session.id, role="user", content=body.message)
+        user_message = ChatMessage(
+            session_id=session.id, role="user", content=body.message,
+            attachments_json=json.dumps(images, ensure_ascii=False),
+        )
         db.add(user_message)
     session.updated_at = datetime.now(timezone.utc)
     db.commit()
@@ -185,6 +208,20 @@ def chat_service(
             session_id=session.id, elapsed_ms=elapsed_ms,
         )
 
+    # A pasted source-pull failure is concrete evidence for the currently
+    # selected project. It must win over broad words such as “失败” or “发布”
+    # in the generic deployment-status matcher below.
+    current_project = db.get(Project, body.project_id or session.project_id) if (body.project_id or session.project_id) else None
+    source_failure = _source_failure_reply(current_project, body.message)
+    if source_failure:
+        return respond(
+            source_failure,
+            action="source_failure",
+            project_id=current_project.id,
+            node_id=body.node_id or session.node_id,
+            intent=None,
+        )
+
     # Platform state questions must come from the database, not from model
     # context. This keeps answers exact even in a new conversation and avoids
     # an LLM incorrectly claiming that no task information was supplied.
@@ -219,23 +256,12 @@ def chat_service(
             "\n".join(lines), action="status", intent="active_deployments",
         )
 
-    current_project = db.get(Project, body.project_id or session.project_id) if (body.project_id or session.project_id) else None
-    source_failure = _source_failure_reply(current_project, body.message)
-    if source_failure:
-        return respond(
-            source_failure,
-            action="source_failure",
-            project_id=current_project.id,
-            node_id=body.node_id or session.node_id,
-            intent=None,
-        )
-
     direct_sql = extract_direct_sql(body.message)
     try:
         decision = ({
             "action": "answer", "project_id": body.project_id or session.project_id,
             "node_id": body.node_id or session.node_id, "reply": "",
-        } if direct_sql else understand(db, body.message, body.project_id or session.project_id, body.node_id or session.node_id, session.ai_config_id, ai_history))
+        } if direct_sql else understand(db, body.message, body.project_id or session.project_id, body.node_id or session.node_id, session.ai_config_id, ai_history, images))
     except Exception as exc:
         # Keep the assistant usable when the configured model is temporarily
         # unavailable.  Fuzzy matching is deliberately limited to known,
