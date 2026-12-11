@@ -219,6 +219,32 @@ def _screenshot_access_changes(message: str, images: list[str], model_reply: str
         "ADMIN_IP_ALLOW": f"{client_ip}/32",
     }
 
+
+def _normalize_ai_decision(decision: dict) -> dict:
+    """Normalize a provider's valid JSON when it misses our response schema.
+
+    Vision-capable providers sometimes return ``diagnosis``/``next_steps``
+    instead of the requested ``reply``.  Treating that as an empty answer
+    used to render the misleading fallback “已处理”, even though the model had
+    successfully read the screenshot.
+    """
+    if not isinstance(decision, dict):
+        return {"action": "answer", "reply": "结论：AI 返回格式异常，未执行任何操作。"}
+    reply = str(decision.get("reply") or "").strip()
+    if not reply:
+        diagnosis = str(decision.get("diagnosis") or decision.get("summary") or "").strip()
+        next_steps = str(decision.get("next_steps") or decision.get("advice") or "").strip()
+        if diagnosis:
+            reply = f"结论：{diagnosis}"
+            if next_steps:
+                reply += f"\n下一步：{next_steps}"
+        else:
+            reply = "结论：AI 未返回可核验的分析结果，未执行任何操作。"
+    action = str(decision.get("action") or "answer").strip().lower()
+    if action not in {"deploy", "node_migrate", "stop", "rollback", "restart", "migrate", "configure", "answer", "none"}:
+        action = "answer"
+    return {**decision, "action": action, "reply": reply}
+
 def chat_service(
     body: ChatIn,
     db: Session,
@@ -407,6 +433,7 @@ def chat_service(
             "node_id": body.node_id or session.node_id,
             "reply": "AI 暂时不可用，平台已结合当前对话和任务状态识别你的操作意图。",
         }
+    decision = _normalize_ai_decision(decision)
     selected_for_screenshot_repair = db.get(Project, body.project_id or session.project_id) if (body.project_id or session.project_id) else None
     if _screenshot_requests_container_repair(selected_for_screenshot_repair, body.message, images, str(decision.get("reply") or "")):
         decision = {
