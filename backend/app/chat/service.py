@@ -120,6 +120,31 @@ def _continued_config_changes(history: list[dict[str, str]], message: str) -> di
         }
     return {}
 
+
+def _screenshot_requests_container_repair(
+    project: Project | None,
+    message: str,
+    images: list[str],
+    model_reply: str,
+) -> bool:
+    """Turn a visually confirmed static fallback into a controlled redeploy.
+
+    The vision model is still the source of screenshot interpretation.  This
+    narrow guard merely prevents it from diagnosing the exact problem and then
+    leaving the user at a dead-end when they explicitly ask for a repair.
+    """
+    if not project or not images:
+        return False
+    requested = any(word in normalize_message(message) for word in ("修复", "改正确", "重新发布", "重新部署", "重新构建"))
+    if not requested:
+        return False
+    plan = (project.source_analysis or {}).get("deployment_plan") or {}
+    if str(plan.get("deployment_kind") or project.build_type or "").lower() not in {"compose", "docker", "dockerfile"}:
+        return False
+    diagnosis = str(model_reply or "")
+    static_markers = ("静态托管", "后端未启动", "静态网站", "首页回退", "回退的首页")
+    return any(marker in diagnosis for marker in static_markers)
+
 def chat_service(
     body: ChatIn,
     db: Session,
@@ -307,6 +332,15 @@ def chat_service(
             "project_id": body.project_id or session.project_id,
             "node_id": body.node_id or session.node_id,
             "reply": "AI 暂时不可用，平台已结合当前对话和任务状态识别你的操作意图。",
+        }
+    selected_for_screenshot_repair = db.get(Project, body.project_id or session.project_id) if (body.project_id or session.project_id) else None
+    if _screenshot_requests_container_repair(selected_for_screenshot_repair, body.message, images, str(decision.get("reply") or "")):
+        decision = {
+            **decision,
+            "action": "deploy",
+            "project_id": selected_for_screenshot_repair.id,
+            "node_id": body.node_id or session.node_id,
+            "reply": "已识别到静态托管回退：平台将按已识别的 Dockerfile/Compose 方案重建并启动后端服务。",
         }
     projects = db.scalars(select(Project)).all()
     nodes = db.scalars(select(Node).where(Node.enabled.is_(True))).all()
