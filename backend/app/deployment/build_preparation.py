@@ -60,7 +60,7 @@ def prepare_build(path: str, requested: str) -> tuple[str, str, int | None]:
             "server { listen 80; server_name _; client_max_body_size 50m; "
             "location = / { return 302 /app/; } "
             "location /app/api/ { proxy_pass http://backend:8080/api/; proxy_http_version 1.1; "
-            "proxy_set_header Host $host; proxy_set_header X-Real-IP $remote_addr; proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for; } "
+            "proxy_set_header Host $http_host; proxy_set_header X-Forwarded-Host $http_host; proxy_set_header X-Forwarded-Port $http_x_forwarded_port; proxy_set_header X-Real-IP $remote_addr; proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for; } "
             "location /app/ { root /usr/share/nginx/html; try_files $uri $uri/ /app/index.html; } }\n"
         )
         init_mount = f"      - ./{managed_init_sql.name}:/docker-entrypoint-initdb.d/001-init.sql:ro\n" if managed_init_sql else ""

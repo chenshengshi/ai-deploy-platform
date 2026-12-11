@@ -375,7 +375,12 @@ def configure_platform_gateway(
         return f"""    location {normalized} {{
         proxy_pass {proxy_target}{suffix};
         proxy_http_version 1.1;
-        proxy_set_header Host $host;
+        # Keep an explicitly mapped public port (for example :30008).  $host
+        # normalizes it away, causing applications behind this gateway to
+        # generate redirects back to the default HTTP port.
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-Host $http_host;
+        proxy_set_header X-Forwarded-Port $server_port;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $scheme;
