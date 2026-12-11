@@ -605,7 +605,6 @@ function PasswordDialog({ onClose }) {
       confirm: "",
     }),
   [busy, setBusy] = useState(false),
-  [queuedMessageTick, setQueuedMessageTick] = useState(0),
     [err, setErr] = useState("");
   const save = async () => {
     if (form.new_password !== form.confirm) {
@@ -1016,6 +1015,7 @@ function Chat() {
     [text, setText] = useState(""),
     [images, setImages] = useState([]),
     [busy, setBusy] = useState(false),
+    [queuedMessageTick, setQueuedMessageTick] = useState(0),
     [aiElapsed, setAiElapsed] = useState(0),
     [showUpload, setShowUpload] = useState(false),
     [sessions, setSessions] = useState([]),
