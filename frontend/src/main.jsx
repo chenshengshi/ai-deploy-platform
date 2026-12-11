@@ -971,7 +971,7 @@ function ChatMessageContent({ text }) {
 
 const MemoChatMessageContent = memo(ChatMessageContent);
 
-function UserChatMessage({ message, canEdit, editing, editText, onEditText, onEdit, onCancelEdit, onCopy }) {
+function UserChatMessage({ message, canEdit, editing, editText, onEditText, onEdit, onCancelEdit, onCopy, onPreviewImage }) {
   const timestamp = message.createdAt
     ? new Intl.DateTimeFormat("zh-CN", {
       hour: "2-digit",
@@ -991,7 +991,7 @@ function UserChatMessage({ message, canEdit, editing, editText, onEditText, onEd
         <div><button type="button" className="ghost" onClick={onCancelEdit}>取消</button><button type="button" className="primary" disabled={!editText.trim()} onClick={onEdit}>发送</button></div>
       </div> : <>
         <div className="message-user-bubble">
-          {message.images?.length > 0 && <div className="chat-message-images">{message.images.map((image, index) => <img key={index} src={image} alt={`用户截图 ${index + 1}`} />)}</div>}
+          {message.images?.length > 0 && <div className="chat-message-images">{message.images.map((image, index) => <img key={index} src={image} alt={`用户截图 ${index + 1}`} title="双击放大" onDoubleClick={() => onPreviewImage(image)} />)}</div>}
           <MemoChatMessageContent text={message.text} />
         </div>
         <div className="message-user-meta">
@@ -1035,7 +1035,8 @@ function Chat() {
     ]),
     [intent, setIntent] = useState(null);
   const [editingMessageId, setEditingMessageId] = useState(null),
-    [editingText, setEditingText] = useState("");
+    [editingText, setEditingText] = useState(""),
+    [previewImage, setPreviewImage] = useState(null);
   const messagesEndRef = useRef(null), textareaRef = useRef(null), answerAbortRef = useRef(null), autoDiagnosisRef = useRef(new Set()), messagesRef = useRef(messages), workflowRegistrationRef = useRef(new Map()), sessionLoadRef = useRef(0), conversationEpochRef = useRef(0), initialSessionRestoreRef = useRef(false), selectedSessionRef = useRef(sessionId), activeRequestSessionRef = useRef(null);
   const currentSessionBusy = busy && pendingReplySessionId === sessionId;
   useEffect(() => { messagesRef.current = messages; }, [messages]);
@@ -1628,6 +1629,7 @@ function Chat() {
                   onEdit={() => editingMessageId === m.id ? submitEditedMessage() : beginEditMessage(m)}
                   onCancelEdit={() => { setEditingMessageId(null); setEditingText(""); }}
                   onCopy={() => copyText(m.text).catch(() => {})}
+                  onPreviewImage={setPreviewImage}
                 /> : <div>
                   {m.who === "ai" && m.elapsedMs > 0 && (
                     <details className="chat-answer-meta">
@@ -1801,6 +1803,9 @@ function Chat() {
           </button>
         </aside>
       </div>
+      {previewImage && <Modal className="chat-image-preview-modal" title="截图预览" onClose={() => setPreviewImage(null)}>
+        <img src={previewImage} alt="聊天截图大图预览" />
+      </Modal>}
       {showUpload && (
         <ProjectModal
           deployImmediately={false}
