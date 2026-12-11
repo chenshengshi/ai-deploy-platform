@@ -250,20 +250,6 @@ def central_build_and_distribute(
         generated_dockerfiles = [
             path for path in source_root.rglob(".yunzhou*.Dockerfile") if path.is_file()
         ]
-        # A complete Compose plan owns its build graph.  Running the generic
-        # host-side Node prebuild first can turn a mixed Nginx + Node container
-        # into a static artifact release: the helper sees web/dist, while the
-        # authoritative Dockerfile is responsible for also starting Node and
-        # configuring its internal Nginx routes.  Let Compose execute that
-        # Dockerfile directly; its layered COPY/RUN steps still use Docker's
-        # normal cache.
-        if build_type == "compose" and generated_dockerfiles:
-            node_manifests = []
-            log(
-                deployment.id,
-                "[构建策略] 已识别完整 Compose/Dockerfile 运行方案；跳过通用前端预构建，"
-                "直接按项目 Dockerfile 构建，保留后端启动与内部路由。\n",
-            )
         # Learn deterministic cache facts from the platform Dockerfile that is
         # actually staged for this release.  A later release may skip the
         # duplicate helper build only when the exact build inputs are unchanged
