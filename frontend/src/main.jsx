@@ -604,7 +604,8 @@ function PasswordDialog({ onClose }) {
       new_password: "",
       confirm: "",
     }),
-    [busy, setBusy] = useState(false),
+  [busy, setBusy] = useState(false),
+  [queuedMessageTick, setQueuedMessageTick] = useState(0),
     [err, setErr] = useState("");
   const save = async () => {
     if (form.new_password !== form.confirm) {
@@ -1037,7 +1038,7 @@ function Chat() {
   const [editingMessageId, setEditingMessageId] = useState(null),
     [editingText, setEditingText] = useState(""),
     [previewImage, setPreviewImage] = useState(null);
-  const messagesEndRef = useRef(null), textareaRef = useRef(null), answerAbortRef = useRef(null), autoDiagnosisRef = useRef(new Set()), messagesRef = useRef(messages), workflowRegistrationRef = useRef(new Map()), sessionLoadRef = useRef(0), conversationEpochRef = useRef(0), initialSessionRestoreRef = useRef(false), selectedSessionRef = useRef(sessionId), activeRequestSessionRef = useRef(null);
+  const messagesEndRef = useRef(null), textareaRef = useRef(null), answerAbortRef = useRef(null), autoDiagnosisRef = useRef(new Set()), messagesRef = useRef(messages), workflowRegistrationRef = useRef(new Map()), sessionLoadRef = useRef(0), conversationEpochRef = useRef(0), initialSessionRestoreRef = useRef(false), selectedSessionRef = useRef(sessionId), activeRequestSessionRef = useRef(null), queuedMessagesRef = useRef([]);
   const currentSessionBusy = busy && pendingReplySessionId === sessionId;
   useEffect(() => { messagesRef.current = messages; }, [messages]);
   useEffect(() => { selectedSessionRef.current = sessionId; }, [sessionId]);
@@ -1421,11 +1422,40 @@ function Chat() {
       setImages((current) => [...current, image]);
     }
   };
-  const send = async (messageOverride = null, intentOverride = intent, replaceMessageId = null) => {
+  const send = async (messageOverride = null, intentOverride = intent, replaceMessageId = null, queuedImages = null, queuedMessageId = null) => {
     const msg = String(messageOverride ?? text).trim();
-    if ((!msg && !images.length) || busy) return;
-    const effectiveMessage = msg || "请分析这张截图";
-    const outgoingImages = replaceMessageId ? [] : images;
+    const pendingImages = queuedImages || images;
+    if (!msg && !pendingImages.length) return;
+    // A screenshot is a complete user turn on its own.  Keep its visible
+    // message empty rather than adding an artificial “please analyse this
+    // image”; the API already marks attached images as evidence for the model.
+    const effectiveMessage = msg;
+    const outgoingImages = replaceMessageId ? [] : pendingImages;
+    // Codex-style conversations accept the next user turn while the current
+    // answer is still streaming.  The platform API is request/response based,
+    // so preserve order locally and submit each later turn only after the
+    // preceding response has bound the real session id.
+    if (busy && !replaceMessageId && !queuedMessageId) {
+      const localId = `queued-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      queuedMessagesRef.current.push({
+        message: effectiveMessage,
+        intent: intentOverride,
+        images: outgoingImages,
+        localId,
+      });
+      setText("");
+      setImages([]);
+      setMessages((items) => [...items, {
+        id: localId,
+        who: "user",
+        text: effectiveMessage,
+        images: outgoingImages,
+        queued: true,
+        createdAt: new Date().toISOString(),
+      }]);
+      setQueuedMessageTick((value) => value + 1);
+      return;
+    }
     const conversationEpoch = conversationEpochRef.current;
     const requestedSessionId = sessionId;
     const controller = new AbortController();
@@ -1444,6 +1474,8 @@ function Chat() {
         if (index < 0) return items;
         return items.slice(0, index + 1).map((item, itemIndex) => itemIndex === index ? { ...item, text: effectiveMessage } : item);
       });
+    } else if (queuedMessageId) {
+      setMessages((items) => items.map((item) => item.id === queuedMessageId ? { ...item, queued: false } : item));
     } else {
       setMessages((x) => [...x, { who: "user", text: effectiveMessage, images: outgoingImages, createdAt: new Date().toISOString() }]);
     }
@@ -1496,7 +1528,10 @@ function Chat() {
         && ["deploy", "existing_deployment", "repair_deploy"].includes(r.action),
       );
       setMessages((x) => [
-        ...x.map((item) => (!replaceMessageId && item.who === "user" && !item.id && item.text === effectiveMessage
+        ...x.map((item) => (!replaceMessageId && item.who === "user" && (
+          (queuedMessageId && item.id === queuedMessageId)
+          || (!queuedMessageId && !item.id && item.text === effectiveMessage)
+        )
           ? { ...item, id: r.user_message_id || item.id }
           : item)),
         {
@@ -1531,6 +1566,12 @@ function Chat() {
       }
     }
   };
+  useEffect(() => {
+    if (busy || !queuedMessagesRef.current.length) return;
+    const next = queuedMessagesRef.current.shift();
+    if (!next) return;
+    send(next.message, next.intent, null, next.images, next.localId);
+  }, [busy, queuedMessageTick]);
   const sessionTitle = (value) => {
     const title = typeof value === "string" ? value.trim() : "";
     return title && title !== "[object Object]" ? title : "历史对话";
@@ -1709,12 +1750,12 @@ function Chat() {
               }}
             />
             <button
-              className={`primary ${currentSessionBusy ? "is-stop" : ""}`}
-              disabled={busy ? !currentSessionBusy : (!text.trim() && !images.length)}
-              title={currentSessionBusy ? "停止回答" : busy ? "其他会话正在回答" : "发送"}
-              onClick={currentSessionBusy ? stopAnswer : () => send()}
+              className={`primary ${currentSessionBusy && !text.trim() && !images.length ? "is-stop" : ""}`}
+              disabled={busy && !currentSessionBusy ? true : (!text.trim() && !images.length && !currentSessionBusy)}
+              title={text.trim() || images.length ? (currentSessionBusy ? "加入发送队列" : "发送") : currentSessionBusy ? "停止回答" : busy ? "其他会话正在回答" : "发送"}
+              onClick={text.trim() || images.length ? () => send() : currentSessionBusy ? stopAnswer : () => send()}
             >
-              {currentSessionBusy ? <Square /> : <ArrowUp />}
+              {currentSessionBusy && !text.trim() && !images.length ? <Square /> : <ArrowUp />}
             </button>
             <small>AI 只能调用受控发布动作，不会执行任意服务器命令</small>
           </div>

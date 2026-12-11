@@ -92,6 +92,34 @@ def _validated_chat_images(images: list[str]) -> list[str]:
         accepted.append(f"data:image/{match.group(1).lower()};base64,{base64.b64encode(binary).decode()}")
     return accepted
 
+
+def _continued_config_changes(history: list[dict[str, str]], message: str) -> dict[str, str]:
+    """Resolve a short follow-up such as “都改成 1” without guessing keys.
+
+    The model sees the same history, but an action must never depend on it
+    silently returning a non-empty JSON field.  Limit this continuation to
+    explicit environment keys written in the immediately preceding dialogue;
+    this makes the eventual confirmation screen auditable.
+    """
+    value_match = re.search(r"(?:都)?(?:改成|设置为|设为)\s*[：:]?\s*([A-Za-z0-9_.-]+)", str(message or ""), re.I)
+    if not value_match:
+        return {}
+    value = value_match.group(1)
+    # Do not infer arbitrary configuration from distant, unrelated messages.
+    for item in reversed(history[-6:]):
+        content = str(item.get("content") or "")
+        keys = re.findall(r"\b([A-Z][A-Z0-9_.-]{1,127})\s*=\s*([^\s,，;；、]+)", content)
+        if not keys:
+            continue
+        # A follow-up can only reuse values that were visibly presented in the
+        # same conversation; secret names require the explicit value flow.
+        return {
+            key: value
+            for key, _old_value in keys
+            if not any(token in key.lower() for token in ("password", "secret", "token", "private", "key"))
+        }
+    return {}
+
 def chat_service(
     body: ChatIn,
     db: Session,
@@ -307,6 +335,7 @@ def chat_service(
     node_id = node_match.id if node_match else node_id
     normalized = normalize_message(body.message)
     external_mysql_changes = extract_external_mysql_config(body.message)
+    continued_changes = _continued_config_changes(ai_history, body.message)
     cleanup_managed_mysql = bool(
         external_mysql_changes
         and any(word in body.message for word in ("清理", "删除", "移除"))
@@ -317,6 +346,17 @@ def chat_service(
             **decision,
             "action": "configure",
             "config_changes": external_mysql_changes,
+            "project_id": project_id,
+            "node_id": node_id,
+        }
+    elif continued_changes:
+        # Preserve an explicit conversational continuation even if the model
+        # returned a prose answer.  It will still go through the normal
+        # confirmation gate below and cannot alter a live container by itself.
+        decision = {
+            **decision,
+            "action": "configure",
+            "config_changes": continued_changes,
             "project_id": project_id,
             "node_id": node_id,
         }
