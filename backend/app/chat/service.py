@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import ipaddress
 import json
 import re
 import time
@@ -187,6 +188,36 @@ def _screenshot_requests_container_repair(
     diagnosis = str(model_reply or "")
     static_markers = ("静态托管", "后端未启动", "静态网站", "首页回退", "回退的首页")
     return any(marker in diagnosis for marker in static_markers)
+
+
+def _screenshot_access_changes(message: str, images: list[str], model_reply: str) -> dict[str, str]:
+    """Turn a clear ACL diagnostic screenshot into a confirmation-only plan.
+
+    The image must be interpreted by the configured vision model first.  This
+    guard only extracts the two addresses after that interpretation is echoed
+    in its reply, and never applies them without the normal confirmation.
+    """
+    if not images or not any(word in normalize_message(message) for word in ("开启", "打开", "放开", "允许", "后台")):
+        return {}
+    text = str(model_reply or "")
+    if not any(marker in text for marker in ("后台没有对当前来源开放", "X-Forwarded-For", "ADMIN_IP_ALLOW", "白名单")):
+        return {}
+    acl = re.search(r"白名单(?:实际)?(?:比对)?(?:的)?地址[^0-9]{0,80}((?:\d{1,3}\.){3}\d{1,3})", text)
+    forwarded_tail = re.split(r"X-Forwarded-For", text, maxsplit=1, flags=re.I)
+    forwarded = re.search(r"((?:\d{1,3}\.){3}\d{1,3})", forwarded_tail[1]) if len(forwarded_tail) == 2 else None
+    if not acl or not forwarded:
+        return {}
+    try:
+        gateway_ip = str(ipaddress.ip_address(acl.group(1)))
+        client_ip = str(ipaddress.ip_address(forwarded.group(1)))
+    except ValueError:
+        return {}
+    if gateway_ip == client_ip:
+        return {}
+    return {
+        "TRUSTED_PROXY_CIDRS": f"{gateway_ip}/32",
+        "ADMIN_IP_ALLOW": f"{client_ip}/32",
+    }
 
 def chat_service(
     body: ChatIn,
@@ -412,6 +443,7 @@ def chat_service(
     node_id = node_match.id if node_match else node_id
     normalized = normalize_message(body.message)
     external_mysql_changes = extract_external_mysql_config(body.message)
+    screenshot_access_changes = _screenshot_access_changes(body.message, images, str(decision.get("reply") or ""))
     continued_changes = _continued_config_changes(
         ai_history,
         body.message,
@@ -429,6 +461,15 @@ def chat_service(
             "config_changes": external_mysql_changes,
             "project_id": project_id,
             "node_id": node_id,
+        }
+    elif screenshot_access_changes:
+        decision = {
+            **decision,
+            "action": "configure",
+            "config_changes": screenshot_access_changes,
+            "project_id": project_id,
+            "node_id": node_id,
+            "reply": "已从截图识别到网关与真实客户端地址，将按白名单规则开启后台访问。",
         }
     elif continued_changes:
         # Preserve an explicit conversational continuation even if the model
