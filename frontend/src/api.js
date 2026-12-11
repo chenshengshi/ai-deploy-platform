@@ -51,7 +51,16 @@ export async function api(path, options = {}) {
                 return '项目标识格式不正确：请使用 2–63 位小写字母、数字或短横线，并以字母或数字开头'
               }
               const label = labels[field] || field
-              const message = item.msg || JSON.stringify(item)
+              const limit = item.ctx?.max_length || item.ctx?.min_length
+              const message = item.type === 'string_too_long'
+                ? `长度不能超过 ${limit} 个字符`
+                : item.type === 'string_too_short'
+                  ? `长度不能少于 ${limit} 个字符`
+                  : item.type === 'missing'
+                    ? '不能为空'
+                    : item.type === 'string_pattern_mismatch'
+                      ? '格式不正确'
+                      : (item.msg || JSON.stringify(item))
               return label ? `${label}：${message}` : message
             }).join('；')
           } else if (raw && typeof raw === 'object') {
