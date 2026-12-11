@@ -93,31 +93,74 @@ def _validated_chat_images(images: list[str]) -> list[str]:
     return accepted
 
 
-def _continued_config_changes(history: list[dict[str, str]], message: str) -> dict[str, str]:
-    """Resolve a short follow-up such as “都改成 1” without guessing keys.
-
-    The model sees the same history, but an action must never depend on it
-    silently returning a non-empty JSON field.  Limit this continuation to
-    explicit environment keys written in the immediately preceding dialogue;
-    this makes the eventual confirmation screen auditable.
-    """
-    value_match = re.search(r"(?:都)?(?:改成|设置为|设为)\s*[：:]?\s*([A-Za-z0-9_.-]+)", str(message or ""), re.I)
-    if not value_match:
-        return {}
-    value = value_match.group(1)
-    # Do not infer arbitrary configuration from distant, unrelated messages.
-    for item in reversed(history[-6:]):
-        content = str(item.get("content") or "")
-        keys = re.findall(r"\b([A-Z][A-Z0-9_.-]{1,127})\s*=\s*([^\s,，;；、]+)", content)
-        if not keys:
+def _configuration_keys_from_text(content: str, *, only_value: str | None = None) -> dict[str, str]:
+    """Return explicit non-sensitive ``KEY=value`` pairs from user-visible text."""
+    values: dict[str, str] = {}
+    for key, value in re.findall(r"\b([A-Z][A-Z0-9_.-]{1,127})\s*=\s*([^\s,，;；、]+)", str(content or "")):
+        if any(token in key.lower() for token in ("password", "secret", "token", "private", "key")):
             continue
-        # A follow-up can only reuse values that were visibly presented in the
-        # same conversation; secret names require the explicit value flow.
-        return {
-            key: value
-            for key, _old_value in keys
-            if not any(token in key.lower() for token in ("password", "secret", "token", "private", "key"))
-        }
+        if only_value is None or value == only_value:
+            values[key] = value
+    return values
+
+
+def _continued_config_changes(
+    history: list[dict[str, str]],
+    message: str,
+    project: Project | None = None,
+) -> dict[str, str]:
+    """Resolve a short configuration follow-up without guessing keys.
+
+    The model sees the same history, but a state-changing action must not rely
+    on it returning a particular JSON shape.  We therefore accept only keys
+    written by the user in this turn, or (for phrases such as ``把 0 改成 1``)
+    keys visibly shown in the recent conversation / analysed project plan.
+    This keeps a continuation useful without silently changing unrelated
+    configuration.
+    """
+    text = str(message or "")
+    value_match = re.search(
+        r"(?:都|全部)?\s*(?:改成|改为|设置为|设为|调整为|变成)\s*[：:]?\s*([A-Za-z0-9_.-]+)",
+        text,
+        re.I,
+    )
+    if not value_match:
+        old_to_new = re.search(
+            r"(?:配置(?:值)?\s*)?(?:从|由)?\s*([A-Za-z0-9_.-]+)\s*(?:改成|改为|设置为|设为|调整为|变成|为)\s*([A-Za-z0-9_.-]+)",
+            text,
+            re.I,
+        )
+        value = old_to_new.group(2) if old_to_new else ""
+    else:
+        value = value_match.group(1)
+    if not value:
+        return {}
+    mentioned = {
+        key for key in re.findall(r"\b[A-Z][A-Z0-9_.-]{1,127}\b", text)
+        if not any(token in key.lower() for token in ("password", "secret", "token", "private", "key"))
+    }
+    # Explicit keys in this turn are authoritative even if their current
+    # source value was not printed in the immediately preceding reply.
+    if mentioned:
+        return {key: value for key in mentioned}
+
+    # A generic "0 改为 1" may only reuse keys whose old value was explicitly
+    # visible. Prefer the recent conversation, then the analysed plan and
+    # stored project configuration.  Never infer secret-bearing fields.
+    old_value_match = re.search(r"(?:从|由)?\s*([A-Za-z0-9_.-]+)\s*(?:改成|改为|设置为|设为|调整为|变成)", text, re.I)
+    old_value = old_value_match.group(1) if old_value_match else None
+    candidates: dict[str, str] = {}
+    for item in reversed(history[-12:]):
+        candidates.update(_configuration_keys_from_text(str(item.get("content") or ""), only_value=old_value))
+    if project:
+        project_text = "\n".join(filter(None, (
+            project.managed_env_text or "",
+            decrypt(project.env_text_encrypted) or "",
+            json.dumps(project.source_analysis or {}, ensure_ascii=False, default=str),
+        )))
+        candidates.update(_configuration_keys_from_text(project_text, only_value=old_value))
+    if candidates:
+        return {key: value for key in candidates}
     return {}
 
 
@@ -369,7 +412,11 @@ def chat_service(
     node_id = node_match.id if node_match else node_id
     normalized = normalize_message(body.message)
     external_mysql_changes = extract_external_mysql_config(body.message)
-    continued_changes = _continued_config_changes(ai_history, body.message)
+    continued_changes = _continued_config_changes(
+        ai_history,
+        body.message,
+        db.get(Project, project_id) if project_id else current_project,
+    )
     cleanup_managed_mysql = bool(
         external_mysql_changes
         and any(word in body.message for word in ("清理", "删除", "移除"))
