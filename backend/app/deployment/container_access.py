@@ -167,15 +167,30 @@ def _container_workspace_path(node: Node, container_name: str) -> str:
         f"{shlex.quote(container_name)} 2>/dev/null"
     )
     code, output = _container_browser_run(node, command, timeout=15)
-    candidate = _container_path(output.strip() if code == 0 and output.strip() else "/")
-    if candidate == "/":
-        return candidate
-    exists, _ = _container_browser_run(
-        node,
-        f"docker exec {shlex.quote(container_name)} test -d {shlex.quote(candidate)}",
-        timeout=15,
-    )
-    return candidate if exists == 0 else "/"
+    configured = _container_path(output.strip() if code == 0 and output.strip() else "/")
+    # A production multi-stage image, notably nginx, often has no WORKDIR.
+    # These are conventional application/build output directories.  They are
+    # tried only after the image's explicit configuration and only when they
+    # truly exist in the running container.
+    candidates = [configured] if configured != "/" else []
+    candidates.extend((
+        "/app",
+        "/workspace",
+        "/usr/src/app",
+        "/usr/share/nginx/html",
+        "/var/www/html",
+        "/opt/app",
+        "/srv/app",
+    ))
+    for candidate in dict.fromkeys(candidates):
+        exists, _ = _container_browser_run(
+            node,
+            f"docker exec {shlex.quote(container_name)} test -d {shlex.quote(candidate)}",
+            timeout=15,
+        )
+        if exists == 0:
+            return candidate
+    return "/"
 
 
 def _container_browser_run(node: Node, command: str, timeout: int = 30) -> tuple[int, str]:
