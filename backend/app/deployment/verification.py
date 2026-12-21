@@ -22,12 +22,6 @@ def required_route_accepted(exit_code: int, status: str) -> bool:
 
 def frontend_code_warning(issue: dict) -> str:
     evidence = issue["evidence"][0]
-    if issue.get("kind") == "frontend_source_deployed":
-        return (
-            "frontend_source_deployed："
-            f"生产首页直接引用 {evidence['reference']}，返回 {evidence['content_type']}；"
-            "运行镜像没有提供可执行的前端构建产物"
-        )
     return (
         "frontend_public_base_mismatch："
         f"页面引用 {evidence['reference']}，但返回 {evidence['content_type']}；"

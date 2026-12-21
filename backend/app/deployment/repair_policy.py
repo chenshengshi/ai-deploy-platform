@@ -35,9 +35,6 @@ class _Rule:
 # Specific, non-retryable evidence must win over generic timeout text that may
 # appear later in compiler/application logs.
 RULES = (
-    _Rule("frontend_source_deployed", "platform", "platform", (
-        "frontend_source_deployed", "前端发布产物无效", "生产首页仍引用开发源码",
-    ), False, "平台将前端开发源码误作为运行产物发布", "修正发布方案或提供项目 Dockerfile/Compose 后再发布"),
     _Rule("source_compile", "source", "project", (
         "compilation failure", "compilation error", "cannot find symbol", "syntaxerror",
         "syntax error", "type error", "test failed", "module not found", "failed to compile",
