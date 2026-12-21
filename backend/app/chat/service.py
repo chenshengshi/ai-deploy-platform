@@ -969,6 +969,30 @@ def chat_service(
             frontend_issue = diagnose_blank_frontend(diagnostic_url)
             if frontend_issue:
                 evidence = frontend_issue["evidence"][0]
+                if frontend_issue.get("kind") == "frontend_source_deployed":
+                    generated_copy = re.search(
+                        r"(?mi)^Step\s+\d+/\d+\s*:\s*COPY\s+(.+?)\s+/usr/share/nginx/html\s*$",
+                        measured.log_text or "",
+                    )
+                    generated_from = re.search(
+                        r"(?mi)^Step\s+\d+/\d+\s*:\s*FROM\s+(nginx:[^\s]+)",
+                        measured.log_text or "",
+                    )
+                    runtime_evidence = (
+                        f"；最终镜像使用 {generated_from.group(1)}，"
+                        f"并复制 {generated_copy.group(1)} 到 Nginx 静态目录"
+                        if generated_copy and generated_from else ""
+                    )
+                    return respond(
+                        f"结论：“{target_project.name}”白页根因已确认：平台把前端开发源码作为生产静态文件发布了。\n"
+                        "问题类型：平台生成的运行镜像/发布方案错误，不是服务端口或访问地址问题。\n"
+                        f"关键依据：生产首页引用 {evidence['reference']}，该文件返回 {evidence['content_type']}；"
+                        "生产浏览器不会编译 TypeScript/TSX 源码" + runtime_evidence + "。\n"
+                        "下一步：当前版本不应通过重新加载或修改前端基础路径处理。需要提供并使用项目的 Dockerfile/Compose，"
+                        "或由平台先明确统一 Node 生产入口与构建产物目录后，再生成新的发布方案。",
+                        deployment_id=measured.id, action="answer", project_id=project_id,
+                        node_id=measured.node_id, intent=None,
+                    )
                 working = evidence.get("working_path") or "未找到"
                 return respond(
                     f"结论：“{target_project.name}”空白页的根因已确认，不是服务未启动。\n"

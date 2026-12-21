@@ -53,7 +53,13 @@ def deployment_from_message_url(
 
 
 def diagnose_blank_frontend(access_url: str) -> dict | None:
-    """Detect an SPA whose JS/CSS URLs return the HTML fallback page."""
+    """Detect deterministic deployment defects behind a rendered blank page.
+
+    A 200 response only proves that a web server is alive.  Two distinct
+    release defects need to be separated: a built SPA whose asset base is
+    wrong, and a Vite/TSX source tree copied directly into a static server.
+    The latter must never be presented as a project "base path" problem.
+    """
     if not access_url:
         return None
     try:
@@ -69,6 +75,28 @@ def diagnose_blank_frontend(access_url: str) -> dict | None:
                     re.I,
                 )
             ]
+            # A production HTML document must reference generated JS assets,
+            # never Vite/TypeScript source files.  nginx may return the .tsx
+            # file with 200 (often application/octet-stream), but browsers do
+            # not compile it, leaving an apparently healthy blank page.
+            source_reference = next((reference for reference in references if (
+                urlsplit(reference).path.startswith("/src/")
+                or urlsplit(reference).path.endswith((".ts", ".tsx", ".jsx"))
+            )), "")
+            if source_reference:
+                source = client.get(urljoin(access_url.rstrip("/") + "/", source_reference))
+                source_path = urlsplit(source_reference).path or source_reference
+                return {
+                    "kind": "frontend_source_deployed",
+                    "summary": "生产首页仍引用 Vite/TypeScript 开发源码，说明运行镜像部署的是源码而不是构建产物；浏览器无法直接执行该入口，因此页面空白。",
+                    "scope": "platform",
+                    "evidence": [{
+                        "reference": source_path,
+                        "status": source.status_code,
+                        "content_type": source.headers.get("content-type", "").lower() or "未声明",
+                        "working_path": "",
+                    }],
+                }
             failures = []
             for reference in references[:16]:
                 path = urlsplit(reference).path

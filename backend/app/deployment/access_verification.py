@@ -252,6 +252,12 @@ def verify_access(db, deployment_id: str, access_url: str, required_paths: list[
                     frontend_issue = diagnose_blank_frontend(access_url)
                     if frontend_issue:
                         detail = frontend_code_warning(frontend_issue)
+                        if frontend_issue.get("kind") == "frontend_source_deployed":
+                            log(deployment_id, f"[前端发布错误] {detail}\n")
+                            ai_checkpoint(deployment_id, "验证访问地址", f"已确认前端发布产物无效：{detail}")
+                            raise RuntimeError(
+                                "前端发布产物无效：生产首页仍引用开发源码，不能标记为发布成功。\n" + detail
+                            )
                         # The platform has successfully built, started and
                         # exposed the service. A wrong SPA public base is a
                         # project-code defect, so keep the release successful
