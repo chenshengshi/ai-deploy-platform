@@ -14,7 +14,7 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ..ai import deployment_followup, understand
+from ..ai import deployment_followup, explain_chat_evidence, understand
 from ..audit import audit
 from ..config import decrypt, encrypt
 from ..deployment.runtime_snapshot import runtime_snapshot
@@ -415,11 +415,14 @@ def chat_service(
         )
 
     direct_sql = extract_direct_sql(body.message)
+    blank_page_turn = is_blank_frontend_request(body.message) or continues_blank_frontend_diagnosis(
+        body.message, ai_history,
+    )
     try:
         decision = ({
             "action": "answer", "project_id": body.project_id or session.project_id,
             "node_id": body.node_id or session.node_id, "reply": "",
-        } if direct_sql else understand(db, body.message, body.project_id or session.project_id, body.node_id or session.node_id, session.ai_config_id, ai_history, images))
+        } if (direct_sql or blank_page_turn) else understand(db, body.message, body.project_id or session.project_id, body.node_id or session.node_id, session.ai_config_id, ai_history, images))
     except Exception as exc:
         # Keep the assistant usable when the configured model is temporarily
         # unavailable.  Fuzzy matching is deliberately limited to known,
@@ -926,9 +929,7 @@ def chat_service(
             action="confirm_restart", project_id=target_project.id,
             node_id=target_deployment.node_id, intent=f"restart:{target_deployment.id}",
         )
-    asks_blank_page = is_blank_frontend_request(body.message) or continues_blank_frontend_diagnosis(
-        body.message, ai_history,
-    )
+    asks_blank_page = blank_page_turn
     status_words = (
         "状态", "怎么样", "正常", "成功了吗", "进度", "访问", "地址", "版本", "运行情况",
         "失败", "原因", "为什么", "为啥", "报错", "错误", "空白", "白屏", "打不开",
@@ -988,6 +989,27 @@ def chat_service(
                         f"并复制 {generated_copy.group(1)} 到 Nginx 静态目录"
                         if generated_copy and generated_from else ""
                     )
+                    observed = {
+                        "entry_url_checked": diagnostic_url,
+                        "page_reference": evidence["reference"],
+                        "reference_http_status": evidence["status"],
+                        "reference_content_type": evidence["content_type"],
+                        "image_base": generated_from.group(1) if generated_from else None,
+                        "static_copy_source": generated_copy.group(1) if generated_copy else None,
+                    }
+                    try:
+                        ai_reply = explain_chat_evidence(
+                            db, message=body.message, history=ai_history,
+                            project=target_project, node=measured_node,
+                            evidence=observed, images=images,
+                        )
+                    except Exception:
+                        ai_reply = ""
+                    if ai_reply:
+                        return respond(
+                            ai_reply, deployment_id=measured.id, action="answer",
+                            project_id=project_id, node_id=measured.node_id, intent=None,
+                        )
                     return respond(
                         f"结论：“{target_project.name}”白页根因已确认：平台把前端开发源码作为生产静态文件发布了。\n"
                         "问题类型：平台生成的运行镜像/发布方案错误，不是服务端口或访问地址问题。\n"
@@ -999,6 +1021,26 @@ def chat_service(
                         node_id=measured.node_id, intent=None,
                     )
                 working = evidence.get("working_path") or "未找到"
+                try:
+                    ai_reply = explain_chat_evidence(
+                        db, message=body.message, history=ai_history,
+                        project=target_project, node=measured_node,
+                        evidence={
+                            "entry_url_checked": diagnostic_url,
+                            "asset_reference": evidence["reference"],
+                            "asset_http_status": evidence["status"],
+                            "asset_content_type": evidence["content_type"],
+                            "alternative_asset_path": working if working != "未找到" else None,
+                        },
+                        images=images,
+                    )
+                except Exception:
+                    ai_reply = ""
+                if ai_reply:
+                    return respond(
+                        ai_reply, deployment_id=measured.id, action="answer",
+                        project_id=project_id, node_id=measured.node_id, intent=None,
+                    )
                 return respond(
                     f"结论：“{target_project.name}”空白页的根因已确认，不是服务未启动。\n"
                     "问题类型：项目前端构建配置问题。\n"
@@ -1009,6 +1051,24 @@ def chat_service(
                     deployment_id=measured.id, action="diagnose_frontend_path",
                     project_id=project_id, node_id=measured.node_id,
                     intent=f"repair_frontend_path:{measured.id}",
+                )
+            try:
+                ai_reply = explain_chat_evidence(
+                    db, message=body.message, history=ai_history,
+                    project=target_project, node=measured_node,
+                    evidence={
+                        "entry_url_checked": diagnostic_url,
+                        "probe_result": "入口返回 HTML；未发现 JS/CSS 请求返回 HTML 的已知静态资源路径错误。",
+                        "deployment_status": measured.status.value,
+                    },
+                    images=images,
+                )
+            except Exception:
+                ai_reply = ""
+            if ai_reply:
+                return respond(
+                    ai_reply, deployment_id=measured.id, action="answer",
+                    project_id=project_id, node_id=measured.node_id, intent=None,
                 )
             return respond(
                 f"结论：“{target_project.name}”入口可访问，但平台没有发现 JS/CSS 返回 HTML 的基础路径错误。\n"
