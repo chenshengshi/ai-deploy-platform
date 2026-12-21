@@ -26,7 +26,12 @@ from ..project_data.database_operations import _execute_project_data_change, _ex
 from ..project_data.integration_analysis import _runtime_service_versions
 from ..project_data.sql_safety import extract_direct_sql, is_high_risk_sql, sql_kind
 from ..schemas import ChatIn, ChatOut, NodeMigrationIn
-from .diagnostics import deployment_from_message_url, diagnose_blank_frontend
+from .diagnostics import (
+    continues_blank_frontend_diagnosis,
+    deployment_from_message_url,
+    diagnose_blank_frontend,
+    is_blank_frontend_request,
+)
 from .external_services import extract_external_mysql_config
 from .intents import action_is_negated, explicit_project_match, fallback_action_from_message, fuzzy_project_match, is_confirmation, normalize_message
 from .responses import format_failure_diagnosis
@@ -921,6 +926,9 @@ def chat_service(
             action="confirm_restart", project_id=target_project.id,
             node_id=target_deployment.node_id, intent=f"restart:{target_deployment.id}",
         )
+    asks_blank_page = is_blank_frontend_request(body.message) or continues_blank_frontend_diagnosis(
+        body.message, ai_history,
+    )
     status_words = (
         "状态", "怎么样", "正常", "成功了吗", "进度", "访问", "地址", "版本", "运行情况",
         "失败", "原因", "为什么", "为啥", "报错", "错误", "空白", "白屏", "打不开",
@@ -929,7 +937,7 @@ def chat_service(
     wants_project_status = (
         project_id
         and decision.get("action") in ("answer", "none", None, "")
-        and any(word in body.message for word in status_words)
+        and (any(word in body.message for word in status_words) or asks_blank_page)
     )
     if wants_project_status:
         target_project = db.get(Project, project_id)
@@ -944,9 +952,6 @@ def chat_service(
                 f"结论：“{target_project.name}”还没有发布记录。\n下一步：选择目标服务器后，可以让我发布这个项目。",
                 action="answer", project_id=project_id, node_id=node_id, intent=None,
             )
-        asks_blank_page = any(word in body.message.lower() for word in (
-            "空白", "白屏", "打不开", "无法访问", "加载不出来", "页面没内容", "blank page",
-        ))
         if asks_blank_page:
             measured = (
                 referenced_deployment

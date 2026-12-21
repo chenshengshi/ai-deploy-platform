@@ -13,6 +13,47 @@ from sqlalchemy.orm import Session
 from ..models import Deployment
 
 
+_BLANK_FRONTEND_TERMS = (
+    "空白", "白屏", "打不开", "无法访问", "加载不出来", "页面没内容", "blank page",
+)
+
+
+def is_blank_frontend_request(message: str) -> bool:
+    """Whether a message explicitly describes an inaccessible blank frontend."""
+    text = str(message or "").lower()
+    return any(term in text for term in _BLANK_FRONTEND_TERMS)
+
+
+def continues_blank_frontend_diagnosis(message: str, history: list[dict] | None) -> bool:
+    """Recognise a follow-up such as ``继续排查上面问题``.
+
+    Chat turns are stored separately, but users naturally refer to the active
+    issue instead of repeating "页面空白" every time.  Only continue when the
+    new turn explicitly asks to investigate a referenced prior issue and the
+    recent conversation really contains a blank-page diagnosis.  This keeps a
+    generic "上面的问题" from accidentally triggering a deployment probe.
+    """
+    text = str(message or "").lower()
+    refers_to_prior_issue = any(term in text for term in (
+        "上面", "刚才", "之前", "前面", "这个问题", "那个问题", "继续", "接着",
+    ))
+    asks_to_investigate = any(term in text for term in (
+        "排查", "检查", "看看", "诊断", "分析", "处理",
+    ))
+    if not (refers_to_prior_issue and asks_to_investigate):
+        return False
+
+    for item in reversed(list(history or [])[-12:]):
+        content = str(item.get("content") or "") if isinstance(item, dict) else str(item or "")
+        lowered = content.lower()
+        if is_blank_frontend_request(content) or any(marker in lowered for marker in (
+            "前端开发源码", "生产首页引用", "js/css", "静态资源", "/src/main.",
+            "页面运行正常", "前端构建基础路径",
+        )):
+            return True
+    return False
+
+
 def deployment_from_message_url(
     db: Session,
     message: str,

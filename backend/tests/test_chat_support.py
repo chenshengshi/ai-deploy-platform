@@ -4,7 +4,11 @@ from unittest.mock import MagicMock, patch
 
 import httpx
 
-from app.chat.diagnostics import deployment_from_message_url, diagnose_blank_frontend
+from app.chat.diagnostics import (
+    continues_blank_frontend_diagnosis,
+    deployment_from_message_url,
+    diagnose_blank_frontend,
+)
 from app.chat.external_services import extract_external_mysql_config
 from app.chat.responses import format_failure_diagnosis
 
@@ -70,6 +74,16 @@ class ChatSupportTests(unittest.TestCase):
 
         self.assertEqual(diagnosis["kind"], "frontend_source_deployed")
         self.assertEqual(diagnosis["evidence"][0]["reference"], "/src/main.tsx")
+
+    def test_blank_frontend_follow_up_keeps_the_active_diagnosis(self):
+        history = [
+            {"role": "user", "content": "页面空白时什么问题呢"},
+            {"role": "assistant", "content": "入口可访问，但需要继续排查静态资源。"},
+            {"role": "user", "content": "不用了"},
+        ]
+
+        self.assertTrue(continues_blank_frontend_diagnosis("那还是排查下上面问题看看", history))
+        self.assertFalse(continues_blank_frontend_diagnosis("上面项目发布成功了吗", history))
 
     def test_extract_external_mysql_config_from_chinese_request(self):
         config = extract_external_mysql_config(
