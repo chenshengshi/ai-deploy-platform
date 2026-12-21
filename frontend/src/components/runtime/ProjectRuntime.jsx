@@ -24,6 +24,19 @@ function HighlightedLogs({ text, query }) {
   return lines.map((line, lineIndex) => <Fragment key={`${lineIndex}-${line.slice(0, 30)}`}>{line.split(matcher).map((part, partIndex) => part.toLowerCase() === lower ? <mark key={partIndex}>{part}</mark> : part)}{lineIndex < lines.length - 1 ? "\n" : ""}</Fragment>);
 }
 
+// Keep terminal-only helpers in this feature module.  The runtime terminal was
+// split out of main.jsx, so referring to the former global helper made Tab
+// completion fail at runtime with "longestCommonPrefix is not defined".
+function longestCommonPrefix(values) {
+  if (!Array.isArray(values) || !values.length) return "";
+  let prefix = String(values[0] || "");
+  for (const rawValue of values.slice(1)) {
+    const value = String(rawValue || "");
+    while (prefix && !value.startsWith(prefix)) prefix = prefix.slice(0, -1);
+  }
+  return prefix;
+}
+
 export default function ProjectRuntime({ projectId, canEdit, runtime, refreshing, onRefresh, onGateway, gatewayLoading, onOpen, notify, scope = "application" }) {
   const [restarting, setRestarting] = useState("");
   const [logTarget, setLogTarget] = useState(null);
@@ -163,7 +176,21 @@ export default function ProjectRuntime({ projectId, canEdit, runtime, refreshing
       terminalSocketRef.current?.close();
       terminalSocketRef.current = null;
       setTerminalConnected(false);
-      const ready = containerFiles.length ? true : await loadContainerFiles("/", { terminal: true });
+      // A container's root is useful for inspection, but it is rarely where
+      // the application lives.  Start in its declared Docker WORKDIR instead.
+      // The API verifies that directory and safely falls back to / when absent.
+      let startPath = containerPath;
+      if (!containerFiles.length || containerPath === "/") {
+        try {
+          const workspace = await api(`/deployments/${logTarget.deploymentId}/containers/${encodeURIComponent(logTarget.container.name)}/workspace`);
+          startPath = workspace.path || "/";
+        } catch (e) {
+          // Listing / remains a safe fallback if a minimal image has no
+          // declared working directory or the metadata lookup is unavailable.
+          startPath = "/";
+        }
+      }
+      const ready = await loadContainerFiles(startPath, { terminal: true });
       setTerminalConnected(Boolean(ready));
       setTimeout(focusTerminalIfHovered, 0);
     }

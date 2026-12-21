@@ -154,6 +154,30 @@ def _container_path(value: str | None) -> str:
     return str(path)
 
 
+def _container_workspace_path(node: Node, container_name: str) -> str:
+    """Return the container's declared application directory when available.
+
+    Docker's Config.WorkingDir is the only portable, image-authoritative hint
+    for where an application is installed.  It is empty for images that do not
+    declare WORKDIR, and it can become stale for a malformed image, therefore
+    validate it in the running container and fall back to the root directory.
+    """
+    command = (
+        f"docker inspect --format {shlex.quote('{{.Config.WorkingDir}}')} "
+        f"{shlex.quote(container_name)} 2>/dev/null"
+    )
+    code, output = _container_browser_run(node, command, timeout=15)
+    candidate = _container_path(output.strip() if code == 0 and output.strip() else "/")
+    if candidate == "/":
+        return candidate
+    exists, _ = _container_browser_run(
+        node,
+        f"docker exec {shlex.quote(container_name)} test -d {shlex.quote(candidate)}",
+        timeout=15,
+    )
+    return candidate if exists == 0 else "/"
+
+
 def _container_browser_run(node: Node, command: str, timeout: int = 30) -> tuple[int, str]:
     """Reuse one SSH transport per node for responsive directory browsing."""
     key = str(node.id)
@@ -228,6 +252,13 @@ def container_files(item_id: str, container_name: str, path: str = "/", db: Sess
         })
     entries.sort(key=lambda row: (row["type"] != "directory", row["name"].lower()))
     return {"container": container_name, "path": target, "entries": entries, "truncated": len(entries) >= 200}
+
+
+@router.get("/api/deployments/{item_id}/containers/{container_name}/workspace")
+def container_workspace(item_id: str, container_name: str, db: Session = Depends(get_db), _: User = Depends(require(Role.admin, Role.deployer))):
+    """Resolve the default interactive directory for a running container."""
+    _, node = _container_access(item_id, container_name, db)
+    return {"container": container_name, "path": _container_workspace_path(node, container_name)}
 
 
 @router.get("/api/deployments/{item_id}/containers/{container_name}/files/download")
