@@ -88,7 +88,7 @@ def _ensure_project_name_available(db: Session, project_name: str, current_proje
     return normalized_name
 
 
-def _source_link(db: Session, external_project_id: str, project: Project, token) -> OpenApiProjectLink:
+def _source_link(db: Session, external_project_id: str, project: Project, token, publisher_id: str | None = None, publisher_name: str | None = None) -> OpenApiProjectLink:
     """Create or complete the source label from the authenticated Token."""
     link = db.scalar(select(OpenApiProjectLink).where(OpenApiProjectLink.external_project_id == external_project_id))
     if link is None:
@@ -103,6 +103,9 @@ def _source_link(db: Session, external_project_id: str, project: Project, token)
         # Existing API projects predate source labels; preserve the first
         # known caller rather than altering their business project names.
         link.source_name = token.name
+    if publisher_id and publisher_name and publisher_id.strip() and publisher_name.strip():
+        link.publisher_id = publisher_id.strip()
+        link.publisher_name = publisher_name.strip()
     return link
 
 
@@ -150,6 +153,8 @@ async def submit_archive_deployment(
     tasks: BackgroundTasks,
     external_project_id: str = Form(..., min_length=1, max_length=160),
     project_name: str = Form(..., min_length=1, max_length=24),
+    publisher_id: str | None = Form(default=None, max_length=160),
+    publisher_name: str | None = Form(default=None, max_length=100),
     archive: UploadFile = File(...),
     node_id: str | None = Form(default=None),
     db: Session = Depends(get_db),
@@ -176,11 +181,11 @@ async def submit_archive_deployment(
         )
         db.add(project)
         db.flush()
-        _source_link(db, external_project_id, project, token)
+        _source_link(db, external_project_id, project, token, publisher_id, publisher_name)
         db.commit()
     else:
         project.name = project_name
-        _source_link(db, external_project_id, project, token)
+        _source_link(db, external_project_id, project, token, publisher_id, publisher_name)
         db.commit()
     # Reuse the browser upload path so ZIP safety and source-version retention
     # are exactly the same for external callers and human users.
@@ -224,10 +229,10 @@ def submit_image_deployment(
         )
         db.add(project)
         db.flush()
-        _source_link(db, external_project_id, project, token)
+        _source_link(db, external_project_id, project, token, body.publisher_id, body.publisher_name)
     else:
         project.name = project_name
-        _source_link(db, external_project_id, project, token)
+        _source_link(db, external_project_id, project, token, body.publisher_id, body.publisher_name)
     save_image_source(project, image, body.container_port, body.environment)
     job = OpenApiDeploymentJob(token_id=token.id, project_id=project.id, node_id=node.id)
     db.add(job)
@@ -243,6 +248,8 @@ async def submit_image_archive(
     tasks: BackgroundTasks,
     external_project_id: str = Form(..., min_length=1, max_length=160),
     project_name: str = Form(..., min_length=1, max_length=24),
+    publisher_id: str | None = Form(default=None, max_length=160),
+    publisher_name: str | None = Form(default=None, max_length=100),
     container_port: int = Form(..., ge=1, le=65535),
     archive: UploadFile = File(...),
     node_id: str | None = Form(default=None),
@@ -264,10 +271,10 @@ async def submit_image_archive(
         project = Project(name=project_name, slug=project_slug(external_project_id), source_type=SourceType.upload, owner_id=owner.id)
         db.add(project)
         db.flush()
-        _source_link(db, external_project_id, project, token)
+        _source_link(db, external_project_id, project, token, publisher_id, publisher_name)
     else:
         project.name = project_name
-        _source_link(db, external_project_id, project, token)
+        _source_link(db, external_project_id, project, token, publisher_id, publisher_name)
     archive_path, image = await _save_image_archive(project.id, archive)
     save_image_source(project, image, container_port, {}, archive_path)
     job = OpenApiDeploymentJob(token_id=token.id, project_id=project.id, node_id=node.id)

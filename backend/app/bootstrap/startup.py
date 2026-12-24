@@ -121,6 +121,8 @@ def startup():
             WHERE id = 'default' AND default_node_id IS NULL
         """))
         connection.execute(text("ALTER TABLE open_api_project_links ADD COLUMN IF NOT EXISTS source_name VARCHAR(100) NOT NULL DEFAULT ''"))
+        connection.execute(text("ALTER TABLE open_api_project_links ADD COLUMN IF NOT EXISTS publisher_id VARCHAR(160) NOT NULL DEFAULT ''"))
+        connection.execute(text("ALTER TABLE open_api_project_links ADD COLUMN IF NOT EXISTS publisher_name VARCHAR(100) NOT NULL DEFAULT ''"))
         connection.execute(text("ALTER TABLE open_api_project_links ADD COLUMN IF NOT EXISTS token_id VARCHAR(36)"))
         connection.execute(text("CREATE INDEX IF NOT EXISTS ix_open_api_project_links_token_id ON open_api_project_links (token_id)"))
         connection.execute(text("""

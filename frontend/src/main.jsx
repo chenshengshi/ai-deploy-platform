@@ -1152,7 +1152,7 @@ function Projects({ me }) {
                   <h3 title={x.name}>{x.name}</h3>
                   <div className="project-subtitle">
                     {x.external_source_name
-                      ? <small className="project-external-source">来源：{x.external_source_name}</small>
+                      ? <small className="project-external-source">来源：{x.external_source_name}{x.external_publisher_name ? ` · 最近发布：${x.external_publisher_name}` : ""}</small>
                       : <span>应用项目</span>}
                   </div>
                 </div>

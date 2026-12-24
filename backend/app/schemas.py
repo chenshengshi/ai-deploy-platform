@@ -66,6 +66,8 @@ class OpenApiImageDeploymentIn(BaseModel):
 
     external_project_id: str = Field(min_length=1, max_length=160)
     project_name: str = Field(min_length=1, max_length=24)
+    publisher_id: str | None = Field(default=None, max_length=160)
+    publisher_name: str | None = Field(default=None, max_length=100)
     image: str = Field(min_length=3, max_length=500)
     container_port: int = Field(ge=1, le=65535)
     node_id: str | None = None
@@ -290,6 +292,7 @@ class ProjectOut(ORM):
     owner_id: str
     created_at: datetime
     external_source_name: str = ""
+    external_publisher_name: str = ""
     source_analysis: dict | None = None
 
 

@@ -91,6 +91,8 @@ class OpenApiProjectLink(Base):
     project_id: Mapped[str] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), unique=True, index=True)
     token_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
     source_name: Mapped[str] = mapped_column(String(100), default="")
+    publisher_id: Mapped[str] = mapped_column(String(160), default="")
+    publisher_name: Mapped[str] = mapped_column(String(100), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
     project: Mapped["Project"] = relationship(back_populates="open_api_link")
@@ -244,6 +246,10 @@ class Project(Base):
     @property
     def external_source_name(self) -> str:
         return self.open_api_link.source_name if self.open_api_link else ""
+
+    @property
+    def external_publisher_name(self) -> str:
+        return self.open_api_link.publisher_name if self.open_api_link else ""
 
     @property
     def source_analysis(self) -> dict | None:
