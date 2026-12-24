@@ -383,7 +383,13 @@ def container_terminal(item_id: str, container_name: str, payload: dict, db: Ses
     cwd = _container_path(payload.get("cwd") or "/")
     if not command or len(command) > 2000 or "\x00" in command:
         raise HTTPException(400, "请输入有效命令（最多 2000 个字符）")
-    terminal_script = 'cd "$1" 2>/dev/null || exit 42; eval "$2"'
+    # Minimal container images often lack the shell profile that defines ll.
+    # Provide a shell-local fallback while respecting an existing command.
+    terminal_script = (
+        'cd "$1" 2>/dev/null || exit 42; '
+        'if ! command -v ll >/dev/null 2>&1; then ll() { ls -al "$@"; }; fi; '
+        'eval "$2"'
+    )
     shell = (
         f"docker exec {shlex.quote(container_name)} sh -lc "
         f"{shlex.quote(terminal_script)} sh {shlex.quote(cwd)} {shlex.quote(command)}"
