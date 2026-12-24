@@ -35,6 +35,15 @@ def environment_values(text: str | None) -> dict[str, str]:
     return values
 
 
+def compose_runtime_env(values: dict[str, str], compose_project: str, host_port: int) -> str:
+    """Keep platform-selected Compose identity and port authoritative."""
+    env = {key: value for key, value in values.items()
+           if key not in {"COMPOSE_PROJECT_NAME", "YUNZHOU_HOST_PORT"}}
+    env["COMPOSE_PROJECT_NAME"] = compose_project
+    env["YUNZHOU_HOST_PORT"] = str(host_port)
+    return "".join(f"{key}={value}\n" for key, value in env.items())
+
+
 def canonical_integration_values(values: dict[str, str]) -> dict[str, str]:
     """Derive platform-only connection aliases from the project's real keys.
 

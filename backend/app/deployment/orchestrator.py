@@ -54,7 +54,7 @@ from .gateway import (
 )
 from .image_cleanup import cleanup_incomplete_release_images, cleanup_old_project_images
 from .integration_reconcile import adapt_plan_to_current_integrations, reconcile_managed_integrations
-from .integration_environment import environment_with_integration_policy
+from .integration_environment import compose_runtime_env, environment_with_integration_policy
 from .integrations import effective_project_environment, environment_values, external_integration_preflight, store_managed_values
 from .managed_configuration import (
     apply_ai_inferred_config,
@@ -679,12 +679,7 @@ def execute(deployment_id: str) -> None:
                     for key in referenced_platform_aliases:
                         if key not in runtime_values and managed_values.get(key):
                             runtime_values[key] = managed_values[key]
-                    env_text = "\n".join(f"{key}={value}" for key, value in runtime_values.items())
-                    compose_env = (
-                        f"COMPOSE_PROJECT_NAME={compose_project}\n"
-                        f"YUNZHOU_HOST_PORT={host_port}\n"
-                        + ((env_text.rstrip() + "\n") if env_text else "")
-                    )
+                    compose_env = compose_runtime_env(runtime_values, compose_project, host_port)
                     code, out = ssh.run(f"printf %s {shlex.quote(compose_env)} > {shlex.quote(remote_dir + '/.env')}")
                     if code:
                         raise RuntimeError(out)

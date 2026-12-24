@@ -1,7 +1,7 @@
 from types import SimpleNamespace
 
 from app.config import encrypt
-from app.deployment.integration_environment import effective_project_environment, environment_values
+from app.deployment.integration_environment import compose_runtime_env, effective_project_environment, environment_values
 from app.deployment.runtime_environment import application_environment
 
 
@@ -11,6 +11,20 @@ def test_user_environment_is_injected_into_application_service():
         values, service_name="portal", service={"build": "."}, routed_services={"portal"},
     )
     assert result == values
+
+
+def test_compose_uses_platform_allocated_port_despite_placeholder():
+    text = compose_runtime_env({
+        "YUNZHOU_HOST_PORT": "由平台分配的宿主机端口",
+        "COMPOSE_PROJECT_NAME": "incorrect-project",
+        "APP_SETTING": "preserved",
+    }, "project-release", 10017)
+    assert text.count("YUNZHOU_HOST_PORT=") == 1
+    assert environment_values(text) == {
+        "YUNZHOU_HOST_PORT": "10017",
+        "COMPOSE_PROJECT_NAME": "project-release",
+        "APP_SETTING": "preserved",
+    }
 
 
 def test_user_environment_is_not_leaked_to_dependency_service():
