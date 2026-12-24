@@ -6,7 +6,7 @@ import {
   LoaderCircle, LogOut, MessageSquareText, Network, Play, Plus, RefreshCw, Search, Server,
   Settings, ShieldCheck, Star, Square, Tag, Terminal, Trash2, Upload, Users, X,
 } from "lucide-react";
-import { api } from "../../api";
+import { api, token } from "../../api";
 import { stripTerminalAnsi } from "../../formatters";
 import ConfirmDialog from "../ConfirmDialog";
 import Modal from "../Modal";
@@ -393,7 +393,8 @@ export default function ProjectRuntime({ projectId, canEdit, runtime, refreshing
     const fileName = (archive || entry.type === "directory") ? `${entry.name}.tar.gz` : entry.name;
     setDownloadProgress({ name: fileName, loaded: 0, total: 0, percent: null });
     try {
-      const response = await fetch(`/api/deployments/${logTarget.deploymentId}/containers/${encodeURIComponent(logTarget.container.name)}/files/download?path=${encodeURIComponent(entry.path)}&archive=${archive || entry.type === "directory"}`, { headers: { Authorization: `Bearer ${token()}` }, signal: controller.signal });
+      const currentToken = token();
+      const response = await fetch(`/api/deployments/${logTarget.deploymentId}/containers/${encodeURIComponent(logTarget.container.name)}/files/download?path=${encodeURIComponent(entry.path)}&archive=${archive || entry.type === "directory"}`, { headers: currentToken ? { Authorization: `Bearer ${currentToken}` } : {}, credentials: "same-origin", signal: controller.signal });
       if (!response.ok) throw new Error(`下载失败 (${response.status})`);
       const total = Number(response.headers.get("content-length")) || 0;
       let loaded = 0;
@@ -436,7 +437,8 @@ export default function ProjectRuntime({ projectId, canEdit, runtime, refreshing
         const request = new XMLHttpRequest();
         uploadRequestRef.current = request;
         request.open("POST", `/api/deployments/${logTarget.deploymentId}/containers/${encodeURIComponent(logTarget.container.name)}/files/upload`);
-        request.setRequestHeader("Authorization", `Bearer ${token()}`);
+        const currentToken = token();
+        if (currentToken) request.setRequestHeader("Authorization", `Bearer ${currentToken}`);
         request.upload.onprogress = (event) => {
           if (event.lengthComputable) setUploadProgress((value) => ({ ...value, percent: Math.min(99, Math.round((event.loaded / event.total) * 100)) }));
         };
