@@ -7,6 +7,8 @@ Projects that own platform-managed state are rejected up front: silently
 starting an empty database or volume on another server would be data loss.
 """
 
+import json
+
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import desc, select
 from sqlalchemy.orm import Session
@@ -63,6 +65,9 @@ def _managed_state(project: Project) -> list[str]:
 def migration_preview(deployment_id: str, target_node_id: str, db: Session, user: User) -> dict:
     item, project, source = _active_release(db, deployment_id)
     validate_project_credentials(db, user, project)
+    if item.image_name and ("[SQLite数据]" in (item.log_text or "") or
+                            "sqlite" in json.dumps(project.source_analysis or {}, ensure_ascii=False).lower()):
+        raise HTTPException(409, "SQLite 单容器项目暂不支持自动跨服务器迁移，请先备份并确认数据卷迁移方案")
     target = db.get(Node, target_node_id)
     if not target or not target.enabled:
         raise HTTPException(404, "目标服务器不存在或未启用")

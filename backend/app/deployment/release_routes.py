@@ -37,6 +37,8 @@ router = APIRouter()
 def _project_has_managed_state(project: Project) -> bool:
     """Whether changing nodes requires the project migration workflow."""
     analysis = project.source_analysis or {}
+    if "sqlite" in json.dumps(analysis, ensure_ascii=False).lower():
+        return True
     resources = analysis.get("data_resources") or analysis.get("resources") or []
     if any(any(word in str(row).lower() for word in ("mysql", "postgres", "redis", "mongo", "minio", "volume", "upload", "content")) for row in resources):
         return True
@@ -132,7 +134,9 @@ def _deploy(
         Deployment.node_id != node.id,
         Deployment.status == DeployStatus.success,
     ).order_by(Deployment.created_at.desc()))
-    if trigger != "node_migration" and current_elsewhere and _project_has_managed_state(project):
+    if trigger != "node_migration" and current_elsewhere and (
+        _project_has_managed_state(project) or "[SQLite数据]" in (current_elsewhere.log_text or "")
+    ):
         source_node = db.get(Node, current_elsewhere.node_id)
         raise HTTPException(
             409,

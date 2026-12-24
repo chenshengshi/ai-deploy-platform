@@ -69,9 +69,11 @@ from .ports import choose_node_port as _choose_node_port
 from .release_runtime import stop_deployment
 from .node_migration_state import migrate_project_state, restore_migration_source
 from .runtime_ports import project_traffic_plan as _project_traffic_plan, traffic_service_roles as _traffic_service_roles
+from .runtime_policy import release_directories
 from .scaling import scale_project_service_all
 from .source_staging import stage_source
 from .source_optimization import optimize_staged_sources
+from .sqlite_runtime import choose_sqlite_volume, prepare_generated_sqlite_runtime
 from .login_info import normalize_login_info
 from ..schemas import ScaleProjectIn
 
@@ -107,6 +109,7 @@ def execute(deployment_id: str) -> None:
     preempted_shared_containers: list[str] = []
     verification_paths: list[str] = []
     workspace_repaired_files: list[str] = []
+    sqlite_runtime: tuple[str, str] | None = None
     migration_state_transferred = False
     with SessionLocal() as db:
         dep = db.get(Deployment, deployment_id)
@@ -357,9 +360,39 @@ def execute(deployment_id: str) -> None:
             # server). Re-read EXPOSE from the final build artifact instead
             # of carrying forward a port detected from the pre-repair plan.
             if build_type == "dockerfile":
+                sqlite_runtime = prepare_generated_sqlite_runtime(work, build_file)
+                if sqlite_runtime:
+                    log(dep.id, "[SQLite兼容] 已在发布副本中使用兼容运行镜像并修正容器监听地址；原始源码未修改。\n")
                 final_detected_port = detect_container_port(work, build_file)
                 if final_detected_port:
                     detected_port = final_detected_port
+            prior_sqlite_release = db.scalar(select(Deployment).where(
+                Deployment.project_id == dep.project_id,
+                Deployment.node_id == dep.node_id,
+                Deployment.id != dep.id,
+                Deployment.status == DeployStatus.success,
+            ).order_by(Deployment.created_at.desc()))
+            if prior_sqlite_release and prior_sqlite_release.image_name:
+                release_dirs = release_directories(node.work_dir, project_directory(project), project.slug, prior_sqlite_release.release)
+                if release_dirs:
+                    probes = "; ".join(
+                        f"if [ -f {shlex.quote(directory + '/.yunzhou.sqlite-volume.json')} ]; then "
+                        f"cat {shlex.quote(directory + '/.yunzhou.sqlite-volume.json')}; exit $?; fi"
+                        for directory in release_dirs
+                    ) + "; exit 1"
+                    with SSHNode(node) as prior_ssh:
+                        marker_code, marker_text = prior_ssh.run(probes, timeout=30)
+                    if marker_code == 0:
+                        try:
+                            marker = json.loads(marker_text.strip())
+                        except (TypeError, ValueError) as exc:
+                            raise RuntimeError("旧版本 SQLite 数据配置无效；已停止更新以保护数据") from exc
+                        if not sqlite_runtime or (marker.get("target"), marker.get("database")) != sqlite_runtime:
+                            raise RuntimeError("新版本 SQLite 数据路径或文件名与旧版本不同；已停止更新以保护原数据库")
+                    elif marker_code != 1:
+                        raise RuntimeError("无法检查旧版本 SQLite 数据配置；已停止更新以保护数据")
+                elif "[SQLite数据]" in (prior_sqlite_release.log_text or ""):
+                    raise RuntimeError("旧版本发布目录未知，无法确认 SQLite 数据配置；已停止更新")
             if preflight_changes:
                 log(dep.id, "[识别] 发布前预检已修复国内软件源及平台原生依赖：" + "、".join(preflight_changes) + "\n")
             else:
@@ -1247,11 +1280,94 @@ def execute(deployment_id: str) -> None:
                         if code:
                             raise RuntimeError(out)
                         env_args = f"--env-file {shlex.quote(env_file)}"
+                    sqlite_volume_args = ""
+                    if sqlite_runtime:
+                        data_path, database_name = sqlite_runtime
+                        configured_data_path = environment_values(env_text).get("APP_DATA")
+                        if configured_data_path and configured_data_path != data_path:
+                            raise RuntimeError("项目 APP_DATA 指向其他目录，无法安全自动绑定 SQLite 数据卷；请先确认数据库位置")
+                        if environment_values(env_text).get("HOST") in {"127.0.0.1", "localhost", "::1"}:
+                            raise RuntimeError("项目 HOST 仅监听容器内部，无法安全对外提供服务；请检查配置")
+                        previous = db.scalar(select(Deployment).where(
+                            Deployment.project_id == dep.project_id,
+                            Deployment.node_id == dep.node_id,
+                            Deployment.id != dep.id,
+                            Deployment.status == DeployStatus.success,
+                        ).order_by(Deployment.created_at.desc()))
+                        prior_state = None
+                        if previous:
+                            if not previous.container_name:
+                                raise RuntimeError("旧版本运行容器未知，无法确认 SQLite 数据位置；已停止以保护数据")
+                            old_name = shlex.quote(previous.container_name)
+                            inspect_code, inspect_out = ssh.run(
+                                f"docker inspect {old_name} --format '{{{{json .Mounts}}}}'", timeout=30,
+                            )
+                            if inspect_code:
+                                raise RuntimeError("无法检查旧版本数据卷；已停止以保护 SQLite 数据")
+                            try:
+                                mounts = json.loads(inspect_out.strip())
+                            except (TypeError, ValueError) as exc:
+                                raise RuntimeError("旧版本数据卷信息无法解析；已停止以保护 SQLite 数据") from exc
+                            _, old_env = ssh.run(
+                                f"docker inspect {old_name} --format '{{{{json .Config.Env}}}}'", timeout=30,
+                            )
+                            try:
+                                env_entries = json.loads(old_env.strip()) or []
+                            except (TypeError, ValueError):
+                                env_entries = []
+                            known_path = shlex.quote(data_path.rstrip("/") + "/" + database_name)
+                            old_tmp = shlex.quote("/tmp/" + database_name)
+                            file_code, _ = ssh.run(
+                                f"docker exec {old_name} sh -c "
+                                + shlex.quote(f"test -e {known_path} || test -e {old_tmp}"), timeout=30,
+                            )
+                            if file_code not in (0, 1):
+                                raise RuntimeError("无法检查旧版本 SQLite 文件；已停止以保护数据")
+                            prior_state = {
+                                "mounts": mounts,
+                                "static_nginx": any(str(value).startswith("NGINX_VERSION=") for value in env_entries),
+                                "has_database": file_code == 0,
+                            }
+                        volume_name, reused = choose_sqlite_volume(project.id, data_path, prior_state)
+                        volume_exists = ssh.run(f"docker volume inspect {shlex.quote(volume_name)} >/dev/null 2>&1", timeout=30)[0] == 0
+                        if reused and not volume_exists:
+                            raise RuntimeError("旧 SQLite 数据卷不存在，已停止以避免创建空数据库")
+                        if not volume_exists:
+                            volume_code, volume_out = ssh.run(f"docker volume create {shlex.quote(volume_name)}", timeout=30)
+                            if volume_code:
+                                raise RuntimeError("无法准备 SQLite 固定数据卷：" + volume_out[-800:])
+                        if reused and previous:
+                            old_name = shlex.quote(previous.container_name)
+                            id_code, old_id = ssh.run(f"docker inspect {old_name} --format '{{{{.Id}}}}'", timeout=30)
+                            ids_code, shared = ssh.run(
+                                f"docker ps -q --no-trunc --filter {shlex.quote('volume=' + volume_name)}", timeout=30,
+                            )
+                            if id_code or ids_code or any(value != old_id.strip() for value in shared.split()):
+                                raise RuntimeError("SQLite 数据卷还被其他运行容器使用；已停止更新以保护数据")
+                            code, out = ssh.run(f"docker stop -t 20 {old_name}", timeout=60)
+                            if code:
+                                raise RuntimeError("无法安全停止正在使用 SQLite 卷的旧版本：" + out[-800:])
+                            preempted_shared_containers.append(previous.container_name)
+                        if volume_exists:
+                            ids_code, shared = ssh.run(
+                                f"docker ps -q --no-trunc --filter {shlex.quote('volume=' + volume_name)}", timeout=30,
+                            )
+                            if ids_code or shared.strip():
+                                raise RuntimeError("SQLite 数据卷仍被运行容器使用；已停止更新以保护数据")
+                        volume_manifest = json.dumps({"volume": volume_name, "target": data_path, "database": database_name}, ensure_ascii=False)
+                        manifest_code, manifest_out = ssh.run(
+                            f"printf %s {shlex.quote(volume_manifest)} > {shlex.quote(remote_dir + '/.yunzhou.sqlite-volume.json')}",
+                            timeout=30,
+                        )
+                        if manifest_code:
+                            raise RuntimeError("无法保存 SQLite 数据卷映射：" + manifest_out[-800:])
+                        sqlite_volume_args = f"-v {shlex.quote(volume_name + ':' + data_path)}"
+                        log(dep.id, f"[SQLite数据] {'复用旧版本数据卷' if reused else '使用项目固定数据卷'}：{volume_name}；失败时不会删除数据卷。\n")
                     cmd = (
                         f"docker rm -f {shlex.quote(container_name)} >/dev/null 2>&1 || true; "
                         f"docker run -d --name {shlex.quote(container_name)} --restart unless-stopped "
                         f"-e TZ=Asia/Shanghai -v /etc/localtime:/etc/localtime:ro "
-                        f"{env_args} -p {host_port}:{container_port} {shlex.quote(image_name)}"
+                        f"{env_args} {sqlite_volume_args} -p {host_port}:{container_port} {shlex.quote(image_name)}"
                     )
                     log(dep.id, f"\n[启动] 宿主机端口 {host_port} → 容器端口 {container_port}\n")
                     code, out = ssh.run(cmd, stream=append)

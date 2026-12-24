@@ -1,5 +1,6 @@
 """Start and reactivate existing deployment releases."""
 
+import json
 import re
 import shlex
 
@@ -171,10 +172,27 @@ def start_deployment(deployment: Deployment, project: Project, node: Node, db=No
                 raise RuntimeError("缺少容器端口或外部端口，无法重新启用；请重新部署项目")
             env_file = actual_dir + "/.env.runtime"
             env_args = f"--env-file {shlex.quote(env_file)}" if ssh.run(f"test -f {shlex.quote(env_file)}")[0] == 0 else ""
+            volume_manifest = actual_dir + "/.yunzhou.sqlite-volume.json"
+            volume_args = ""
+            has_sqlite_manifest = ssh.run(f"test -f {shlex.quote(volume_manifest)}")[0] == 0
+            if not has_sqlite_manifest and "[SQLite数据]" in (deployment.log_text or ""):
+                raise RuntimeError("SQLite 数据卷记录缺失，已停止以避免创建空数据库")
+            if has_sqlite_manifest:
+                code, raw_manifest = ssh.run(f"cat {shlex.quote(volume_manifest)}", timeout=30)
+                try:
+                    manifest = json.loads(raw_manifest)
+                    volume_name, volume_target = manifest["volume"], manifest["target"]
+                    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,254}", volume_name) or volume_target != "/data":
+                        raise ValueError("invalid volume mapping")
+                except (KeyError, TypeError, ValueError) as exc:
+                    raise RuntimeError("SQLite 数据卷记录无效，已停止以保护数据") from exc
+                if code or ssh.run(f"docker volume inspect {shlex.quote(volume_name)} >/dev/null 2>&1", timeout=30)[0]:
+                    raise RuntimeError("SQLite 数据卷不存在，已停止以避免创建空数据库")
+                volume_args = f"-v {shlex.quote(volume_name + ':' + volume_target)}"
             name = deployment.container_name or f"yz-{project.slug}"
             cmd = (
                 f"docker rm -f {shlex.quote(name)} >/dev/null 2>&1 || true; "
-                f"docker run -d --name {shlex.quote(name)} --restart unless-stopped {env_args} "
+                f"docker run -d --name {shlex.quote(name)} --restart unless-stopped {env_args} {volume_args} "
                 f"-p {deployment.host_port}:{port} {shlex.quote(deployment.image_name)}"
             )
             code, output = ssh.run(cmd)
