@@ -12,6 +12,21 @@ from .source_optimization import optimize_staged_sources
 from ..source_inspection import detect_java_version
 
 
+def _validate_repository_dockerfile(dockerfile: Path) -> None:
+    """Validate only the minimum Dockerfile contract before using it.
+
+    A repository Dockerfile is already the author's build plan.  Auto mode
+    should not try to reverse-engineer it into a different generated file, but
+    we still fail early for an obviously malformed file so the user gets a
+    useful message instead of a later, opaque Docker error.
+    """
+    if not dockerfile.is_file():
+        raise RuntimeError(f"未找到 Dockerfile：{dockerfile.name}")
+    text = dockerfile.read_text(errors="ignore")
+    if not re.search(r"(?im)^\s*FROM\s+\S+", text):
+        raise RuntimeError("项目 Dockerfile 缺少 FROM 指令，无法构建")
+
+
 def prepare_build(path: str, requested: str) -> tuple[str, str, int | None]:
     """Generate a source-aware build for auto mode; explicit choices stay exact."""
     root = Path(path)
@@ -119,12 +134,8 @@ volumes:
     preferred_dockerfile = next((item for item in nested_dockerfiles if item.parent.name in {"containers", "deploy", "docker"}), None)
     if not preferred_dockerfile and len(nested_dockerfiles) == 1:
         preferred_dockerfile = nested_dockerfiles[0]
-    # The deterministic fallback cannot prove arbitrary instructions safe.
-    # Keep these files available as evidence but do not select them as the
-    # executable build artifact; known source layouts below get a newly
-    # generated platform Dockerfile, unknown layouts request a fresh AI plan.
-    preferred_dockerfile = None
     if preferred_dockerfile:
+        _validate_repository_dockerfile(preferred_dockerfile)
         dockerfile_rel = preferred_dockerfile.relative_to(root).as_posix()
         port = detect_container_port(path, dockerfile_rel)
         combined = ""
@@ -195,11 +206,14 @@ volumes:
         generated.write_text(generated_build.dockerfile)
         return "dockerfile", generated.name, reference_port or generated_build.port
     recognized = "、".join(sorted(build_profiles)) or "未识别到 package.json、pom.xml、requirements.txt、go.mod 等可构建描述"
-    if (root / "Dockerfile").exists():
-        raise RuntimeError(
-            "平台已将仓库 Dockerfile 作为参考完成扫描，但无法仅凭当前源码安全重新生成等价的经典构建文件；"
-            f"识别结果：{recognized}。请检查源码是否完整后重新执行 AI 源码分析；平台不会直接复用仓库 Dockerfile"
-        )
+    repository_dockerfile = root / "Dockerfile"
+    if repository_dockerfile.exists():
+        # A valid user-authored Dockerfile is a complete build description.
+        # Prefer it over asking for an AI-generated equivalent: this supports
+        # Dockerfile-only projects while preserving the existing generated
+        # build path for repositories with recognizable manifests.
+        _validate_repository_dockerfile(repository_dockerfile)
+        return "dockerfile", repository_dockerfile.name, detect_container_port(path)
     raise RuntimeError(
         "平台未能识别可执行的构建入口，无法安全生成构建文件；"
         f"识别结果：{recognized}。请确认上传内容包含实际应用源码及其构建描述后重新分析"

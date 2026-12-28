@@ -229,6 +229,23 @@ class DeploymentSourceContractTests(unittest.TestCase):
         self.assertIs(split_compose_runtime, modular_split_compose_runtime)
         self.assertIs(reconcile_managed_integrations, modular_reconcile_managed_integrations)
 
+    def test_auto_build_uses_valid_repository_dockerfile_without_manifest(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "Dockerfile").write_text(
+                "FROM nginx:alpine\nCOPY public /usr/share/nginx/html\nEXPOSE 8080\n",
+                encoding="utf-8",
+            )
+            (root / "public").mkdir()
+            build_type, build_file, port = modular_prepare_build(directory, "auto")
+            self.assertEqual((build_type, build_file, port), ("dockerfile", "Dockerfile", 8080))
+
+    def test_auto_build_reports_invalid_repository_dockerfile_clearly(self):
+        with tempfile.TemporaryDirectory() as directory:
+            Path(directory, "Dockerfile").write_text("COPY . /app\n", encoding="utf-8")
+            with self.assertRaisesRegex(RuntimeError, "缺少 FROM"):
+                modular_prepare_build(directory, "auto")
+
     def test_compose_port_uses_requested_multistage_target(self):
         dockerfile = (
             "FROM node:22 AS backend-runtime\nEXPOSE 8080\n"
