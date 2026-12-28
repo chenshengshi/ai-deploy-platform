@@ -60,9 +60,21 @@ def enforce_nginx_pid_compatibility(dockerfile_text: str) -> str:
         "yunzhou: nginx pid compatibility" in dockerfile_text
         or bool(re.search(r"pid\s+/tmp/nginx\.pid\s*;", dockerfile_text, re.I))
     )
+    has_command = False
+    has_nginx_command = False
     for line in dockerfile_text.splitlines():
         if re.match(r"(?i)^\s*(?:CMD|ENTRYPOINT)\b", line):
+            has_command = True
+            has_nginx_command = bool(re.search(r"(?i)nginx", line))
             line = re.sub(r"(?i)pid\s+[^;]+;\s*", "", line)
+            if has_nginx_command and "/tmp/nginx.pid" not in line:
+                line = re.sub(
+                    r"daemon\s+off\s*;",
+                    "daemon off; pid /tmp/nginx.pid;",
+                    line,
+                    count=1,
+                    flags=re.I,
+                )
             if not inserted:
                 # The official images always ship this file.  Applying the
                 # replacement at build time also covers a repository-provided
@@ -78,6 +90,11 @@ def enforce_nginx_pid_compatibility(dockerfile_text: str) -> str:
             "# yunzhou: nginx pid compatibility",
             "RUN sed -i -E 's@^[[:space:]]*pid[[:space:]]+.*;@pid /tmp/nginx.pid;@' /etc/nginx/nginx.conf",
         ])
+    if not has_command:
+        # ``nginx:alpine`` supplies a default CMD.  Make it explicit so the
+        # inherited command cannot put the PID back under /run after the
+        # configuration rewrite above.
+        lines.append('CMD ["nginx", "-g", "daemon off; pid /tmp/nginx.pid;"]')
     return "\n".join(lines).rstrip() + "\n"
 
 
