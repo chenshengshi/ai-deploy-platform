@@ -54,27 +54,10 @@ from app.source_inspection import (
     detect_frontend_api_routes,
     detect_frontend_public_base,
     detect_java_version,
-    enforce_nginx_pid_compatibility,
 )
 
 
 class DeploymentSourceContractTests(unittest.TestCase):
-    def test_user_nginx_dockerfile_gets_writable_pid_path(self):
-        dockerfile = "FROM nginx:alpine\nCOPY dist/ /usr/share/nginx/html/\nCMD [\"nginx\", \"-g\", \"daemon off;\"]\n"
-        repaired = enforce_nginx_pid_compatibility(dockerfile)
-        self.assertIn("pid /tmp/nginx.pid;", repaired)
-        self.assertIn("/etc/nginx/nginx.conf", repaired)
-        self.assertEqual(repaired.count("yunzhou: nginx pid compatibility"), 1)
-
-    def test_nginx_pid_compatibility_is_idempotent(self):
-        dockerfile = "FROM nginx:alpine\nCMD [\"nginx\"]\n"
-        repaired = enforce_nginx_pid_compatibility(dockerfile)
-        self.assertEqual(enforce_nginx_pid_compatibility(repaired), repaired)
-
-    def test_non_nginx_dockerfile_is_unchanged(self):
-        dockerfile = "FROM node:22\nCMD [\"node\", \"server.mjs\"]\n"
-        self.assertEqual(enforce_nginx_pid_compatibility(dockerfile), dockerfile)
-
     def test_reused_data_stack_keeps_new_source_service_aliases(self):
         aliases = _data_aliases({
             "db": {"image": "mysql:8.4", "networks": {"data": {"aliases": ["mysql"]}}},

@@ -41,7 +41,6 @@ from .build_context import (
 )
 from .build_capabilities import build_capability
 from .build_profiles import compatible_node_image
-from .build_repairs import apply_dockerfile_text_repairs
 from .compose_plan import compose_service_mapping as _compose_service_mapping
 from .execution_log import ANSI_RE, log, tracked_run
 from .gateway import platform_gateway_node
@@ -250,30 +249,6 @@ def central_build_and_distribute(
         if build_type != "compose":
             primary_dockerfile = Path(work) / str(build_file or "")
             if primary_dockerfile.is_file():
-                original_dockerfile_text = primary_dockerfile.read_text(
-                    encoding="utf-8", errors="ignore"
-                )
-                compatible_dockerfile_text, repair_rules = apply_dockerfile_text_repairs(
-                    original_dockerfile_text,
-                    "",
-                    nginx_image=PLATFORM_NGINX_IMAGE,
-                )
-                compatible_dockerfile_text = enforce_nginx_pid_compatibility(
-                    compatible_dockerfile_text
-                )
-                if compatible_dockerfile_text != original_dockerfile_text:
-                    primary_dockerfile.write_text(
-                        compatible_dockerfile_text, encoding="utf-8"
-                    )
-                    repair_note = (
-                        "；应用规则：" + "、".join(repair_rules)
-                        if repair_rules else ""
-                    )
-                    log(
-                        deployment.id,
-                        "[平台兼容] 已在本次发布副本中修正 Nginx 运行镜像/启动参数，"
-                        f"PID 使用可写的 /tmp/nginx.pid{repair_note}；不修改项目源码仓库。\n",
-                    )
                 restored_inputs = ensure_generated_copy_inputs(source_root, primary_dockerfile)
                 if restored_inputs:
                     log(
