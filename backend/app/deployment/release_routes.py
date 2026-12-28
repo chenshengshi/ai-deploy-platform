@@ -178,6 +178,9 @@ def _deployment_list_item(item: Deployment, projects: dict[str, Project], nodes:
     project, node = projects.get(item.project_id), nodes.get(item.node_id)
     requester = (requesters or {}).get(item.requested_by)
     node_address = (node.public_address or node.host) if node else ""
+    publisher_label = item.publisher_label or (
+        (project.external_publisher_name or project.external_source_name) if project else ""
+    )
     return {
         "id": item.id,
         "project_id": item.project_id,
@@ -185,7 +188,7 @@ def _deployment_list_item(item: Deployment, projects: dict[str, Project], nodes:
         "requested_by": item.requested_by,
         "requested_by_username": requester.username if requester else None,
         "requested_by_display_name": (requester.display_name or requester.username) if requester else None,
-        "publisher_label": item.publisher_label or "",
+        "publisher_label": publisher_label,
         "status": item.status,
         "trigger": item.trigger,
         "release": item.release,

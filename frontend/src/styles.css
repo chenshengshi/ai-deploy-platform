@@ -6684,7 +6684,11 @@ input[type="number"]{-moz-appearance:textfield}input[type="number"]::-webkit-out
   .managed-exposure-config { padding-inline: 6px; }
   .managed-exposure-editor > label:not(.switch-row) { grid-template-columns: 1fr; gap: 6px; }
 }
-.audit-controls { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 14px; padding: 12px 14px; }
+.audit-controls { display: grid; gap: 10px; margin-bottom: 14px; padding: 12px 14px; }
+.audit-search-row,.audit-time-filter { display:flex; align-items:center; gap:8px; }
+.audit-time-filter { flex-wrap:wrap; color:#68758a; font-size:12px; }
+.audit-time-filter select,.audit-time-filter input { height:36px; border:1px solid #dfe3eb; border-radius:8px; background:#fff; padding:0 10px; color:#334155; font:inherit; }
+.audit-time-filter input { min-width:205px; }
 .audit-search { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 260px; }
 .audit-search > svg { width: 18px; color: #7a8499; }
 .audit-search input { flex: 1; min-width: 180px; }
@@ -6696,7 +6700,7 @@ input[type="number"]{-moz-appearance:textfield}input[type="number"]::-webkit-out
 .audit-detail-modal > div { display: flex; justify-content: space-between; gap: 12px; }
 .audit-detail-modal > div span { color: #7a8499; }
 .audit-detail-modal pre { max-height: 60vh; overflow: auto; padding: 16px; border-radius: 12px; background: #111a2d; color: #e8eefb; white-space: pre-wrap; word-break: break-word; }
-@media (max-width: 900px) { .audit-controls { align-items: stretch; flex-direction: column; } }
+@media (max-width: 900px) { .audit-search-row,.audit-time-filter { align-items: stretch; flex-wrap:wrap; } .audit-search-row .audit-search { min-width:100%; } }
 .experience-summary { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; margin-bottom:14px; }
 .experience-summary > div { display:grid; gap:5px; padding:15px 17px; border:1px solid #e2e7f0; border-radius:13px; background:#fff; }
 .experience-summary span { color:#7a8498; font-size:12px; }.experience-summary b { font-size:22px; color:#17223b; }

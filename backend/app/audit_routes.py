@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import shlex
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import Response
@@ -19,6 +19,20 @@ from .models import AuditLog, DeploymentExperience, Node, Project, Role, Securit
 from .ssh import SSHNode
 
 router = APIRouter()
+
+
+def _audit_time_boundary(value: str) -> datetime | None:
+    """Parse the browser's local datetime filter as a UTC database boundary."""
+    raw = (value or "").strip()
+    if not raw:
+        return None
+    try:
+        parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone(timedelta(hours=8)))
+    return parsed.astimezone(timezone.utc)
 
 
 def get_security_config(db: Session) -> SecurityConfig:
@@ -40,7 +54,7 @@ def get_security_config(db: Session) -> SecurityConfig:
 @router.get("/api/audit")
 def audit_logs(
     q: str = "", action: str = "", category: str = "", paged: bool = False,
-    page: int = 1, page_size: int = 20,
+    page: int = 1, page_size: int = 20, time_from: str = "", time_to: str = "",
     db: Session = Depends(get_db), _: User = Depends(require(Role.admin)),
 ):
     page = max(1, page)
@@ -55,6 +69,12 @@ def audit_logs(
             conditions.append(AuditLog.action.in_(auth_actions))
         elif category == "operation":
             conditions.append(AuditLog.action.not_in(auth_actions))
+        from_boundary = _audit_time_boundary(time_from)
+        to_boundary = _audit_time_boundary(time_to)
+        if from_boundary:
+            conditions.append(AuditLog.created_at >= from_boundary)
+        if to_boundary:
+            conditions.append(AuditLog.created_at <= to_boundary)
         keyword = q.strip().lower()
         if keyword:
             pattern = f"%{keyword}%"

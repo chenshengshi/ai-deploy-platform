@@ -394,6 +394,18 @@ function deploymentDuration(item) {
   return `${terminal ? "耗时" : "已用时"} ${hours ? `${hours}小时` : ""}${minutes ? `${minutes}分` : ""}${rest}秒`;
 }
 
+function deploymentPublisherText(item) {
+  const source = String(item?.publisher_label || "").trim();
+  const actor = String(item?.requested_by_display_name || "").trim();
+  if (item?.trigger === "node_migration") {
+    return source
+      ? `发布方 ${source}${actor ? ` · ${actor}迁移` : " · 管理员迁移"}`
+      : `${actor || "系统管理员"}迁移`;
+  }
+  if (source && actor && source !== actor) return `发布方 ${source} · ${actor}代发`;
+  return source || actor;
+}
+
 function analysisDuration(item) {
   const start = item?.started_at || item?.queued_at;
   if (!start) return "等待计时";
@@ -3031,7 +3043,7 @@ function ProjectDetail({
                   </b>
                   <small>
                     {d.node_name} · {time(d.created_at)} · {deploymentDuration(d)}
-                    {(d.publisher_label || d.requested_by_display_name) && ` · 发布人 ${d.publisher_label || d.requested_by_display_name}`}
+                    {deploymentPublisherText(d) && ` · ${deploymentPublisherText(d)}`}
                   </small>
                   {d.rollback_transition?.kind === "rollback_target" && (
                     <small className="release-transition rollback-target">
@@ -7081,12 +7093,20 @@ function AuditSettings() {
   const [pageSize, setPageSize] = useState(20);
   const [auditUsers, setAuditUsers] = useState([]);
   const [query, setQuery] = useState("");
+  const [timeOperator, setTimeOperator] = useState("after");
+  const [timeFrom, setTimeFrom] = useState("");
+  const [timeTo, setTimeTo] = useState("");
   const [selected, setSelected] = useState(null);
   const [kind, setKind] = useState("operation");
-  const load = (targetPage = page) => {
+  const load = (targetPage = page, overrides = {}) => {
     setItems(null);
+    const nextQuery = overrides.query ?? query;
+    const nextFrom = overrides.timeFrom ?? timeFrom;
+    const nextTo = overrides.timeTo ?? timeTo;
     const params = new URLSearchParams({ category: kind, paged: "true", page: String(targetPage), page_size: String(pageSize) });
-    if (query.trim()) params.set("q", query.trim());
+    if (nextQuery.trim()) params.set("q", nextQuery.trim());
+    if (timeOperator !== "before" && nextFrom) params.set("time_from", nextFrom);
+    if (timeOperator !== "after" && nextTo) params.set("time_to", nextTo);
     Promise.all([
       api(`/audit?${params.toString()}`),
       api("/users"),
@@ -7193,10 +7213,25 @@ function AuditSettings() {
         <button className={kind === "auth" ? "active" : ""} onClick={() => { setPage(1); setKind("auth"); }}>登录日志</button>
       </div>
       <div className="panel audit-controls">
-        <div className="audit-search">
-          <Search />
-          <input value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { setPage(1); load(1); } }} placeholder={kind === "auth" ? "搜索用户、账号、IP 或登录结果" : "搜索操作人、项目、动作、SQL 或结果"} />
+        <div className="audit-search-row">
+          <div className="audit-search">
+            <Search />
+            <input value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { setPage(1); load(1); } }} placeholder={kind === "auth" ? "搜索用户、账号、IP 或登录结果" : "搜索操作人、项目、动作、SQL 或结果"} />
+          </div>
           <button className="ghost" onClick={() => { setPage(1); load(1); }}>搜索</button>
+        </div>
+        <div className="audit-time-filter">
+          <span>日志时间</span>
+          <select value={timeOperator} onChange={(e) => setTimeOperator(e.target.value)} aria-label="时间条件">
+            <option value="after">之后（含）</option>
+            <option value="before">之前（含）</option>
+            <option value="between">时间范围</option>
+          </select>
+          {timeOperator === "before"
+            ? <input type="datetime-local" value={timeTo} onChange={(e) => setTimeTo(e.target.value)} aria-label="结束时间" />
+            : <input type="datetime-local" value={timeFrom} onChange={(e) => setTimeFrom(e.target.value)} aria-label="开始时间" />}
+          {timeOperator === "between" && <><span>至</span><input type="datetime-local" value={timeTo} onChange={(e) => setTimeTo(e.target.value)} aria-label="结束时间" /></>}
+          <button className="ghost" onClick={() => { setPage(1); setQuery(""); setTimeFrom(""); setTimeTo(""); load(1, { query: "", timeFrom: "", timeTo: "" }); }}>重置</button>
         </div>
       </div>
       {items === null ? (

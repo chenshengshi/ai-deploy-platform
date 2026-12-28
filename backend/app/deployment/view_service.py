@@ -376,6 +376,9 @@ def deployment_view(
             "name": replica.container_name, "url": f"http://{node.host}:{replica.host_port}",
             "port": replica.host_port, "primary": False,
         } for replica in replica_rows)
+    publisher_label = item.publisher_label or (
+        (project.external_publisher_name or project.external_source_name) if project else ""
+    )
     data.update({
         "project_name": project.name if project else "未知项目",
         "project_slug": project.slug if project else "",
@@ -384,7 +387,7 @@ def deployment_view(
         "node_address": node.host if node else "",
         "requested_by_username": requester.username if requester else None,
         "requested_by_display_name": (requester.display_name or requester.username) if requester else None,
-        "publisher_label": item.publisher_label or "",
+        "publisher_label": publisher_label,
         "progress": progress,
         "current_step": current_step,
         "pipeline_steps": pipeline_steps(log_text, DeployStatus.success if "[完成]" in log_text else item.status, stage, bool(plan and plan["build_mode"] == "Docker Compose")) if include_log else [],
