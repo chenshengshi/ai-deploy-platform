@@ -379,6 +379,14 @@ function longestCommonPrefix(values) {
   return prefix;
 }
 function deploymentDuration(item) {
+  // A release stopped by a node migration (or superseded by a newer release)
+  // has its finished_at set for lifecycle bookkeeping.  That timestamp is the
+  // handover time, not the end of the build/deploy operation.  Using it here
+  // makes a historical release appear to have taken many hours or days.
+  // Never present that runtime interval as deployment cost.
+  const historicalLifecycle = item?.stopped_reason === "已被新版本接管"
+    || String(item?.stopped_reason || "").startsWith("已迁移至 ");
+  if (historicalLifecycle) return "历史记录，部署耗时未记录";
   const start = item?.started_at || item?.created_at;
   if (!start) return "—";
   const terminal = ["success", "failed", "stopped"].includes(item.status);

@@ -11,6 +11,11 @@ function shortRelease(value) {
 }
 
 function deploymentDuration(item) {
+  // stopped_at/finished_at for a migrated or superseded release records the
+  // handover event.  It must not be shown as the deployment/build duration.
+  const historicalLifecycle = item?.stopped_reason === "已被新版本接管"
+    || String(item?.stopped_reason || "").startsWith("已迁移至 ");
+  if (historicalLifecycle) return "历史记录，部署耗时未记录";
   const start = item?.started_at || item?.created_at;
   if (!start) return "—";
   const terminal = ["success", "failed", "stopped"].includes(item.status);
