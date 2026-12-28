@@ -249,6 +249,21 @@ def central_build_and_distribute(
         if build_type != "compose":
             primary_dockerfile = Path(work) / str(build_file or "")
             if primary_dockerfile.is_file():
+                original_dockerfile_text = primary_dockerfile.read_text(
+                    encoding="utf-8", errors="ignore"
+                )
+                compatible_dockerfile_text = enforce_nginx_pid_compatibility(
+                    original_dockerfile_text
+                )
+                if compatible_dockerfile_text != original_dockerfile_text:
+                    primary_dockerfile.write_text(
+                        compatible_dockerfile_text, encoding="utf-8"
+                    )
+                    log(
+                        deployment.id,
+                        "[平台兼容] 检测到项目使用 Nginx；已将 PID 文件切换到可写的 /tmp/nginx.pid，"
+                        "不修改项目源码仓库。\n",
+                    )
                 restored_inputs = ensure_generated_copy_inputs(source_root, primary_dockerfile)
                 if restored_inputs:
                     log(
