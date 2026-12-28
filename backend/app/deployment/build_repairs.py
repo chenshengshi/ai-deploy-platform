@@ -18,7 +18,7 @@ _OPTIONAL_STAGE_COPY_DIRECTORIES = {"public"}
 
 def pin_nginx_runtime(text: str, _error: str, nginx_image: str) -> str:
     return re.sub(
-        r"(?im)^(\s*FROM\s+)nginx:alpine(\s*(?:AS\s+\S+)?\s*)$",
+        r"(?im)^(\s*FROM\s+)nginx(?::(?:alpine|latest))?(\s*(?:AS\s+\S+)?\s*)$",
         rf"\1{nginx_image}\2",
         text,
     )

@@ -4,6 +4,7 @@ from tempfile import TemporaryDirectory
 
 from app.deployment.build_context import ensure_context_ignore, ensure_generated_copy_inputs
 from app.deployment.build_repairs import apply_dockerfile_text_repairs
+from app.deployment.build_execution import _pin_staged_nginx_dockerfiles
 from app.chat.deployment_followup import _copy_failure_diagnosis
 
 
@@ -19,6 +20,22 @@ class DeploymentBuildRepairTests(unittest.TestCase):
         repaired, rules = self.apply("FROM nginx:alpine\n")
         self.assertEqual(repaired, "FROM nginx:1.30.6-alpine\n")
         self.assertIn("pin_nginx_runtime", rules)
+
+    def test_pins_all_staged_nginx_dockerfiles_without_rewriting_commands(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "Dockerfile").write_text(
+                "FROM nginx:alpine\nCOPY dist/ /usr/share/nginx/html/\n",
+                encoding="utf-8",
+            )
+            (root / ".yunzhou.web.Dockerfile").write_text(
+                "FROM nginx:latest\nCMD [\"nginx\", \"-g\", \"daemon off;\"]\n",
+                encoding="utf-8",
+            )
+            changed = _pin_staged_nginx_dockerfiles(root, "nginx:1.30.3-alpine")
+            self.assertEqual(set(changed), {"Dockerfile", ".yunzhou.web.Dockerfile"})
+            self.assertIn("FROM nginx:1.30.3-alpine", (root / "Dockerfile").read_text())
+            self.assertIn("CMD [\"nginx\", \"-g\", \"daemon off;\"]", (root / ".yunzhou.web.Dockerfile").read_text())
 
     def test_strips_only_buildkit_cache_prefix(self):
         repaired, rules = self.apply(

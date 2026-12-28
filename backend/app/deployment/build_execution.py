@@ -50,6 +50,31 @@ from .runtime_ports import project_traffic_plan as _project_traffic_plan, traffi
 from .topology import repair_generated_node_dependency_copy
 
 
+def _pin_staged_nginx_dockerfiles(source_root: Path, nginx_image: str) -> list[str]:
+    """Pin only floating nginx base tags in the disposable release copy."""
+    changed: list[str] = []
+    ignored = {".git", "node_modules", "target", "dist", "build", ".venv"}
+    for path in source_root.rglob("*"):
+        if not path.is_file():
+            continue
+        name = path.name.lower()
+        if not (name.startswith("dockerfile") or name.endswith(".dockerfile")):
+            continue
+        try:
+            relative = path.relative_to(source_root)
+            if any(part in ignored for part in relative.parts):
+                continue
+            original = path.read_text(encoding="utf-8", errors="ignore")
+            pinned = pin_nginx_runtime(original, "", nginx_image)
+        except OSError:
+            continue
+        if pinned == original:
+            continue
+        path.write_text(pinned, encoding="utf-8")
+        changed.append(relative.as_posix())
+    return changed
+
+
 def central_build_and_distribute(
     db, deployment: Deployment, project: Project, target: Node, work: str,
     build_type: str, build_file: str, release: str, image_name: str | None,
@@ -242,6 +267,16 @@ def central_build_and_distribute(
 
 
         ensure_context_ignore(source_root)
+        pinned_nginx_files = _pin_staged_nginx_dockerfiles(
+            source_root, PLATFORM_NGINX_IMAGE
+        )
+        if pinned_nginx_files:
+            log(
+                deployment.id,
+                "[平台兼容] 已按运行服务推荐版本固定 Nginx 基础镜像 "
+                f"{PLATFORM_NGINX_IMAGE}：" + "、".join(pinned_nginx_files) +
+                "；不修改项目源码、用户或启动命令。\n",
+            )
         # A user-supplied Dockerfile is still authoritative.  The generic
         # context hardening above excludes dist/build trees to keep ordinary
         # source contexts small, but that rule must not hide an artifact that
@@ -250,21 +285,6 @@ def central_build_and_distribute(
         if build_type != "compose":
             primary_dockerfile = Path(work) / str(build_file or "")
             if primary_dockerfile.is_file():
-                original_dockerfile_text = primary_dockerfile.read_text(
-                    encoding="utf-8", errors="ignore"
-                )
-                pinned_dockerfile_text = pin_nginx_runtime(
-                    original_dockerfile_text, "", PLATFORM_NGINX_IMAGE
-                )
-                if pinned_dockerfile_text != original_dockerfile_text:
-                    primary_dockerfile.write_text(
-                        pinned_dockerfile_text, encoding="utf-8"
-                    )
-                    log(
-                        deployment.id,
-                        f"[平台兼容] 项目使用未固定的 Nginx 标签，按运行服务默认版本固定为 "
-                        f"{PLATFORM_NGINX_IMAGE}；不修改项目源码，也不改用户和启动命令。\n",
-                    )
                 restored_inputs = ensure_generated_copy_inputs(source_root, primary_dockerfile)
                 if restored_inputs:
                     log(
