@@ -41,6 +41,7 @@ from .build_context import (
 )
 from .build_capabilities import build_capability
 from .build_profiles import compatible_node_image
+from .build_repairs import pin_nginx_runtime
 from .compose_plan import compose_service_mapping as _compose_service_mapping
 from .execution_log import ANSI_RE, log, tracked_run
 from .gateway import platform_gateway_node
@@ -249,6 +250,21 @@ def central_build_and_distribute(
         if build_type != "compose":
             primary_dockerfile = Path(work) / str(build_file or "")
             if primary_dockerfile.is_file():
+                original_dockerfile_text = primary_dockerfile.read_text(
+                    encoding="utf-8", errors="ignore"
+                )
+                pinned_dockerfile_text = pin_nginx_runtime(
+                    original_dockerfile_text, "", PLATFORM_NGINX_IMAGE
+                )
+                if pinned_dockerfile_text != original_dockerfile_text:
+                    primary_dockerfile.write_text(
+                        pinned_dockerfile_text, encoding="utf-8"
+                    )
+                    log(
+                        deployment.id,
+                        f"[平台兼容] 项目使用未固定的 Nginx 标签，按运行服务默认版本固定为 "
+                        f"{PLATFORM_NGINX_IMAGE}；不修改项目源码，也不改用户和启动命令。\n",
+                    )
                 restored_inputs = ensure_generated_copy_inputs(source_root, primary_dockerfile)
                 if restored_inputs:
                     log(
