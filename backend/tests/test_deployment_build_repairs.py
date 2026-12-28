@@ -4,6 +4,7 @@ from tempfile import TemporaryDirectory
 
 from app.deployment.build_context import ensure_context_ignore, ensure_generated_copy_inputs
 from app.deployment.build_repairs import apply_dockerfile_text_repairs
+from app.chat.deployment_followup import _copy_failure_diagnosis
 
 
 class DeploymentBuildRepairTests(unittest.TestCase):
@@ -83,6 +84,24 @@ class DeploymentBuildRepairTests(unittest.TestCase):
             self.assertIn("!web/dist", added)
             self.assertIn("!web/dist/**", rules)
             self.assertGreater(rules.index("!web/dist/**"), rules.index("web/dist"))
+
+    def test_copy_failure_from_repository_dockerfile_is_source_issue(self):
+        result = _copy_failure_diagnosis(
+            '[AI规划] {"build_file":"Dockerfile"}\n'
+            "Step 2/3 : COPY dist/ /usr/share/nginx/html/\n"
+            "COPY failed: file not found in build context or excluded by .dockerignore: stat dist/: file does not exist"
+        )
+        self.assertEqual(result["scope"], "source")
+        self.assertIn("dist", result["summary"])
+        self.assertFalse(result["retry_safe"])
+
+    def test_copy_failure_from_generated_dockerfile_can_retry_platform_fix(self):
+        result = _copy_failure_diagnosis(
+            "平台生成 .yunzhou.ai.Dockerfile\n"
+            "COPY failed: file not found in build context or excluded by .dockerignore: stat web/dist/: file does not exist"
+        )
+        self.assertEqual(result["scope"], "platform")
+        self.assertTrue(result["retry_safe"])
 
 
 if __name__ == "__main__":

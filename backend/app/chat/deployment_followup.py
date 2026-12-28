@@ -19,6 +19,43 @@ from ..deployment.view_service import deployment_view
 from ..models import DeployStatus, Deployment, DeploymentSettings, Node, Project, User
 from ..ssh import SSHNode
 
+
+def _copy_failure_diagnosis(evidence: str) -> dict | None:
+    """Classify a missing Docker COPY input from the actual build evidence."""
+    if not re.search(r"COPY failed:.*(?:not found in build context|excluded by \.dockerignore)", evidence, re.I | re.S):
+        return None
+    missing = re.search(r"stat\s+([^:\r\n]+):\s*file does not exist", evidence, re.I)
+    missing_path = (missing.group(1).strip() if missing else "目标文件或目录").rstrip("/") or "目标文件或目录"
+    copy_error = re.search(r"COPY failed:[^\r\n]+", evidence, re.I)
+    evidence_line = copy_error.group(0).strip() if copy_error else f"COPY failed: {missing_path} 不存在"
+    generated_dockerfile = bool(re.search(
+        r"(?:平台生成|\.yunzhou(?:\.ai)?\.)[^\r\n]*(?:Dockerfile|dockerfile)", evidence, re.I
+    ))
+    if generated_dockerfile:
+        return {
+            "source": "system",
+            "summary": f"平台生成的 Dockerfile 需要复制“{missing_path}”，但当前构建上下文中没有找到该文件或目录。",
+            "advice": "平台会重新核对构建上下文和生成文件；如果该路径确实不在项目中，需要补齐项目产物或调整项目构建配置。",
+            "scope": "platform",
+            "confidence": "high",
+            "evidence": [evidence_line[:500]],
+            "retry_safe": True,
+            "fix_plan": ["核对平台生成 Dockerfile 的 COPY 路径", "重新生成构建上下文", "重新构建并验证访问"],
+            "next_step": "平台先进行一次确定性构建上下文校正；若项目本身缺少该产物，再提示补齐源码。",
+        }
+    return {
+        "source": "system",
+        "summary": f"项目 Dockerfile 要求复制“{missing_path}”，但当前上传源码中没有该文件或目录。",
+        "advice": f"请把“{missing_path}”提交到发布包，或在 Dockerfile 中增加构建步骤生成它（例如先安装依赖并执行前端构建），然后重新发布。平台不会自动补齐项目产物。",
+        "scope": "source",
+        "confidence": "high",
+        "evidence": [evidence_line[:500]],
+        "retry_safe": False,
+        "fix_plan": [f"补齐发布包中的 {missing_path}", "或修改 Dockerfile 先生成该构建产物", "重新发布并验证启动与访问"],
+        "next_step": "请由项目维护者补齐源码或构建产物后重新发布；当前失败版本不会影响旧版本运行。",
+    }
+
+
 def deployment_ai_followup_service(item_id: str, db: Session, user: User):
     item = db.get(Deployment, item_id)
     if not item:
@@ -148,17 +185,8 @@ def deployment_ai_followup_service(item_id: str, db: Session, user: User):
             "fix_plan": ["修复平台内部变量引用", "部署平台修复", "重新发布并验证原项目"],
             "next_step": "平台修复完成后重新发布；无需修改项目源码或数据库配置。",
         }
-    elif re.search(r"COPY failed:.*(?:not found in build context|excluded by \.dockerignore)", combined_evidence, re.I | re.S):
-        result = {
-            "source": "system",
-            "summary": "平台生成的 Dockerfile 引用了构建上下文之外的源码路径；源码文件本身存在，不需要用户补文件。",
-            "advice": "平台会重新定位上传源码的真实根目录，校正 Dockerfile 的 COPY 相对路径后自动重新发布一次。",
-            "scope": "platform",
-            "confidence": "high",
-            "retry_safe": True,
-            "fix_plan": ["校正重复的上传目录包装层", "重新生成构建上下文", "重新发布并验证启动与访问"],
-            "next_step": "平台正在自动校正构建上下文并重新发布，无需手工修改源码。",
-        }
+    elif (copy_failure := _copy_failure_diagnosis(combined_evidence)):
+        result = copy_failure
     else:
         try:
             result = deployment_followup(db, item, project, node, active["title"], evidence)
