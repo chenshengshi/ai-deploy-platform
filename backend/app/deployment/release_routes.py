@@ -166,7 +166,7 @@ def _deploy(
     return item
 
 
-def _deployment_list_item(item: Deployment, projects: dict[str, Project], nodes: dict[str, Node]) -> dict:
+def _deployment_list_item(item: Deployment, projects: dict[str, Project], nodes: dict[str, Node], requesters: dict[str, User] | None = None) -> dict:
     """Small, log-free payload for the project-card list.
 
     ``deployment_view`` intentionally does fairly deep log parsing for the
@@ -176,12 +176,15 @@ def _deployment_list_item(item: Deployment, projects: dict[str, Project], nodes:
     still fetched as soon as a user opens a release.
     """
     project, node = projects.get(item.project_id), nodes.get(item.node_id)
+    requester = (requesters or {}).get(item.requested_by)
     node_address = (node.public_address or node.host) if node else ""
     return {
         "id": item.id,
         "project_id": item.project_id,
         "node_id": item.node_id,
         "requested_by": item.requested_by,
+        "requested_by_username": requester.username if requester else None,
+        "requested_by_display_name": (requester.display_name or requester.username) if requester else None,
         "publisher_label": item.publisher_label or "",
         "status": item.status,
         "trigger": item.trigger,
@@ -249,7 +252,9 @@ def list_deployments(
         node_ids = {item.node_id for item in deployments}
         projects = {project.id: project for project in db.scalars(select(Project).where(Project.id.in_(project_ids))).all()} if project_ids else {}
         nodes = {node.id: node for node in db.scalars(select(Node).where(Node.id.in_(node_ids))).all()} if node_ids else {}
-        return [_deployment_list_item(item, projects, nodes) for item in deployments]
+        requester_ids = {item.requested_by for item in deployments}
+        requesters = {item.id: item for item in db.scalars(select(User).where(User.id.in_(requester_ids))).all()} if requester_ids else {}
+        return [_deployment_list_item(item, projects, nodes, requesters) for item in deployments]
 
     ids = [item.id for item in deployments]
     requester_ids = {item.requested_by for item in deployments}

@@ -64,7 +64,27 @@ def list_projects(db: Session = Depends(get_db), user: User = Depends(current_us
     query = select(Project)
     if user.role != Role.admin:
         query = query.where((Project.owner_id == user.id) | Project.id.in_(select(ProjectAccess.project_id).where(ProjectAccess.user_id == user.id)))
-    return db.scalars(query.order_by(desc(Project.created_at))).all()
+    projects = db.scalars(query.order_by(desc(Project.created_at))).all()
+    # External callers historically sent the platform user's UUID as
+    # publisher_name. Resolve it for display without changing the stored
+    # source identity, so project cards show a person instead of an opaque ID.
+    publisher_ids = {
+        project.open_api_link.publisher_id
+        for project in projects
+        if project.open_api_link and project.open_api_link.publisher_id
+    }
+    publishers = {
+        item.id: (item.display_name or item.username)
+        for item in db.scalars(select(User).where(User.id.in_(publisher_ids))).all()
+    } if publisher_ids else {}
+    result = []
+    for project in projects:
+        row = ProjectOut.model_validate(project)
+        link = project.open_api_link
+        if link and link.publisher_id in publishers:
+            row.external_publisher_name = publishers[link.publisher_id]
+        result.append(row)
+    return result
 
 
 @router.post("/api/projects", response_model=ProjectOut)
@@ -178,7 +198,12 @@ def get_project(item_id: str, db: Session = Depends(get_db), _: User = Depends(c
     item = db.get(Project, item_id)
     if not item:
         raise HTTPException(404, "项目不存在")
-    return item
+    row = ProjectOut.model_validate(item)
+    if item.open_api_link and item.open_api_link.publisher_id:
+        publisher = db.get(User, item.open_api_link.publisher_id)
+        if publisher:
+            row.external_publisher_name = publisher.display_name or publisher.username
+    return row
 
 
 @router.get("/api/projects/{item_id}/environment")

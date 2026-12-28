@@ -20,6 +20,9 @@ from ..git_credentials import validate_project_credentials
 from ..models import DeployStatus, Deployment, Node, Project, Role, User
 from ..node_management import require_reachable_node
 from ..schemas import NodeMigrationIn
+from ..ssh import SSHNode
+from .node_migration_state import discover_migration_volumes
+import shlex
 
 
 router = APIRouter()
@@ -65,16 +68,24 @@ def _managed_state(project: Project) -> list[str]:
 def migration_preview(deployment_id: str, target_node_id: str, db: Session, user: User) -> dict:
     item, project, source = _active_release(db, deployment_id)
     validate_project_credentials(db, user, project)
-    if item.image_name and ("[SQLite数据]" in (item.log_text or "") or
-                            "sqlite" in json.dumps(project.source_analysis or {}, ensure_ascii=False).lower()):
-        raise HTTPException(409, "SQLite 单容器项目暂不支持自动跨服务器迁移，请先备份并确认数据卷迁移方案")
     target = db.get(Node, target_node_id)
     if not target or not target.enabled:
         raise HTTPException(404, "目标服务器不存在或未启用")
     if target.id == source.id:
         raise HTTPException(409, "目标服务器与当前服务器相同")
+    if source.host.strip().lower() == target.host.strip().lower() and source.port == target.port:
+        raise HTTPException(409, "源和目标指向同一台服务器")
     require_reachable_node(target, db)
-    state = _managed_state(project)
+    try:
+        with SSHNode(source) as ssh:
+            volumes = discover_migration_volumes(db, ssh, project, item, source)
+        with SSHNode(target) as ssh:
+            for volume in volumes:
+                if ssh.run(f"docker volume inspect {shlex.quote(volume)} >/dev/null 2>&1", timeout=20)[0] == 0:
+                    raise RuntimeError(f"目标服务器已存在数据卷 {volume}，不能覆盖")
+    except RuntimeError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    state = ["SQLite" if v.startswith("yunzhou-sqlite-") else v for v in volumes]
     return {
         "source_node": {"id": source.id, "name": source.name},
         "target_node": {"id": target.id, "name": target.name},
@@ -83,8 +94,7 @@ def migration_preview(deployment_id: str, target_node_id: str, db: Session, user
         "state_resources": state,
         "ready": True,
         "message": (
-            "目标节点将拉取当前已验证版本；停机后会同步项目数据卷，验证通过后切换入口并停止旧节点服务。"
-            if state else "目标节点将拉取当前已验证版本；验证通过后自动切换入口并停止旧节点服务。"
+            "迁移当前版本及平台管理的数据卷；外置数据库保持原连接。验证通过后切换入口并清理原节点对应资源。"
         ),
     }
 

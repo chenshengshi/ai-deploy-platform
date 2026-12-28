@@ -8,6 +8,7 @@ ordinary target release start against the restored volumes.
 
 from __future__ import annotations
 
+import json
 import re
 import shlex
 import tempfile
@@ -15,11 +16,63 @@ from pathlib import Path
 
 from sqlalchemy import desc, select
 
-from ..models import DeployStatus, Deployment, Node, Project
+from ..models import DeployStatus, Deployment, DeploymentSettings, Node, Project
 from ..ssh import SSHNode
 from .data_services import stop_project_data_services
 from .execution_log import log
 from .release_runtime import start_deployment, stop_deployment
+from .naming import deployment_compose_project_name, project_directory
+from .runtime_policy import data_compose_project, release_directories
+
+
+def discover_migration_volumes(db, ssh: SSHNode, project: Project, source: Deployment, node: Node) -> list[str]:
+    """Only migrate volumes actually mounted by this project's current services."""
+    settings = db.get(DeploymentSettings, "default")
+    namespace = (settings.registry_namespace if settings else "yunzhou") or "yunzhou"
+    labels = [deployment_compose_project_name(source, project), data_compose_project(namespace, project.slug)]
+    containers = set()
+    if source.image_name and source.container_name:
+        containers.add(source.container_name)
+    for label in labels:
+        code, output = ssh.run(f"docker ps -q --filter label={shlex.quote('com.docker.compose.project=' + label)}", timeout=30)
+        if code:
+            raise RuntimeError("无法读取项目容器，已停止迁移")
+        containers.update(item for item in output.split() if re.fullmatch(r"[0-9a-f]{12,64}", item))
+    if not containers:
+        raise RuntimeError("未找到当前项目的运行容器，无法确认迁移数据")
+    sqlite_volume = f"yunzhou-sqlite-{str(project.id).replace('-', '')}"
+    volumes = set()
+    for container in containers:
+        code, output = ssh.run(f"docker inspect -f '{{{{json .Mounts}}}}' {shlex.quote(container)}", timeout=30)
+        if code:
+            raise RuntimeError("读取项目容器数据挂载失败，已停止迁移")
+        try:
+            mounts = json.loads(output.strip()) or []
+        except (ValueError, TypeError) as exc:
+            raise RuntimeError("项目容器挂载信息无效，已停止迁移") from exc
+        for mount in mounts:
+            if mount.get("Type") == "bind":
+                if mount.get("Destination") == "/etc/localtime" and not mount.get("RW"):
+                    continue
+                raise RuntimeError("项目存在宿主机目录挂载，平台无法确认其数据归属，已停止迁移")
+            if mount.get("Type") != "volume":
+                raise RuntimeError("项目存在无法识别的挂载，已停止迁移")
+            name = str(mount.get("Name") or "")
+            if not (name.startswith(f"yunzhou-{project.slug}-") or name == sqlite_volume):
+                raise RuntimeError(f"数据卷 {name} 不属于可确认的项目数据卷，已停止迁移")
+            volumes.add(name)
+    if source.image_name and ("[SQLite数据]" in (source.log_text or "") or "sqlite" in json.dumps(project.source_analysis or {}, ensure_ascii=False).lower()):
+        if sqlite_volume not in volumes:
+            raise RuntimeError("无法确认 SQLite 数据卷，已停止迁移")
+        manifests = release_directories(node.work_dir, project_directory(project), project.slug, source.release)
+        code, raw = ssh.run("; ".join(f"if test -f {shlex.quote(d + '/.yunzhou.sqlite-volume.json')}; then cat {shlex.quote(d + '/.yunzhou.sqlite-volume.json')}; exit; fi" for d in manifests), timeout=30)
+        try:
+            manifest = json.loads(raw.strip())
+            if code or manifest.get("volume") != sqlite_volume or manifest.get("target") != "/data":
+                raise ValueError("invalid SQLite volume")
+        except (ValueError, TypeError) as exc:
+            raise RuntimeError("SQLite 数据卷记录无效，已停止迁移") from exc
+    return sorted(volumes)
 
 
 def _project_volumes(ssh: SSHNode, project: Project) -> list[str]:
@@ -109,7 +162,8 @@ def clear_stale_target_volumes(db, deployment: Deployment, project: Project, tar
     ).order_by(desc(Deployment.created_at)))
     if active:
         raise RuntimeError(f"目标节点仍有该项目的运行或进行中版本 {active.release or active.id[:8]}，不能覆盖其数据卷")
-    names = sorted(set(name for name in volume_names if name.startswith(f"yunzhou-{project.slug}-")))
+    sqlite_volume = f"yunzhou-sqlite-{str(project.id).replace('-', '')}"
+    names = sorted(set(name for name in volume_names if name.startswith(f"yunzhou-{project.slug}-") or name == sqlite_volume))
     if not names:
         return []
     removed: list[str] = []
@@ -142,18 +196,15 @@ def remove_migrated_source_volumes(project: Project, source: Node, volume_names:
     verification has passed.  Volume names are discovered through Docker, so
     custom Docker data roots are respected and never guessed from a path.
     """
-    names = sorted(set(name for name in volume_names if name.startswith(f"yunzhou-{project.slug}-")))
+    sqlite_volume = f"yunzhou-sqlite-{str(project.id).replace('-', '')}"
+    names = sorted(set(name for name in volume_names if name.startswith(f"yunzhou-{project.slug}-") or name == sqlite_volume))
     removed: list[str] = []
     with SSHNode(source) as ssh:
         for name in names:
             exists, _ = ssh.run(f"docker volume inspect {shlex.quote(name)} >/dev/null 2>&1", timeout=20)
             if exists != 0:
                 continue
-            command = (
-                f"ids=$(docker ps -aq --filter volume={shlex.quote(name)}); "
-                "[ -z \"$ids\" ] || docker rm -f $ids >/dev/null; "
-                f"docker volume rm {shlex.quote(name)}"
-            )
+            command = f"docker volume rm {shlex.quote(name)}"
             code, output = ssh.run(command, timeout=120)
             if code:
                 raise RuntimeError(f"删除原节点数据卷 {name} 失败：" + output[-500:])
@@ -162,7 +213,7 @@ def remove_migrated_source_volumes(project: Project, source: Node, volume_names:
 
 
 def migrate_project_state(
-    db, deployment: Deployment, project: Project, target: Node, target_volume_names: list[str]
+    db, deployment: Deployment, project: Project, target: Node, target_volume_names: list[str], *, source_volume_names: list[str] | None = None
 ) -> list[str]:
     """Stop, copy and restore project-owned volumes for a node migration.
 
@@ -185,13 +236,15 @@ def migrate_project_state(
         # Stop writers before taking the volume archive; this makes MySQL,
         # Redis and application upload/content volumes internally consistent.
         stop_deployment(source_deployment, project, source_node, release_ports=True)
-        stop_project_data_services(project, source_node, db)
         stopped = True
+        stop_project_data_services(project, source_node, db)
         log(deployment.id, "[节点迁移] 原节点应用和平台托管数据服务已停止，开始同步数据卷。\n")
 
         with SSHNode(source_node) as source_ssh, SSHNode(target) as target_ssh, tempfile.TemporaryDirectory(prefix="yunzhou-node-migration-") as local_root:
-            source_volumes = _project_volumes(source_ssh, project)
+            source_volumes = source_volume_names if source_volume_names is not None else _project_volumes(source_ssh, project)
             volumes = _volume_mapping(source_volumes, sorted(set(target_volume_names)))
+            if len(volumes) != len(source_volumes) or len(volumes) != len(set(target_volume_names)):
+                raise RuntimeError("无法完整匹配项目数据卷，已停止迁移")
             if not volumes:
                 log(deployment.id, "[节点迁移] 未发现项目本地数据卷，跳过数据复制。\n")
                 return []
@@ -213,13 +266,20 @@ def migrate_project_state(
                 try:
                     source_ssh.download_file(source_archive, str(local_archive))
                     target_ssh.upload_file(str(local_archive), target_archive)
+                    import hashlib
+                    digest = hashlib.sha256()
+                    with local_archive.open("rb") as file:
+                        for chunk in iter(lambda: file.read(1024 * 1024), b""):
+                            digest.update(chunk)
+                    hash_code, target_hash = target_ssh.run(f"sha256sum {shlex.quote(target_archive)}", timeout=3600)
+                    if hash_code or not target_hash.strip().startswith(digest.hexdigest()):
+                        raise RuntimeError(f"数据卷 {target_volume} 传输校验失败")
                     restore = (
-                        f"if docker volume inspect {shlex.quote(target_volume)} >/dev/null 2>&1; then "
-                        f"mount=$(docker volume inspect -f '{{{{.Mountpoint}}}}' {shlex.quote(target_volume)}); "
-                        "test -z \"$(find \"$mount\" -mindepth 1 -print -quit)\" || exit 43; "
-                        f"else docker volume create {shlex.quote(target_volume)} >/dev/null; "
-                        f"mount=$(docker volume inspect -f '{{{{.Mountpoint}}}}' {shlex.quote(target_volume)}); fi; "
-                        f"tar -C \"$mount\" -xzf {shlex.quote(target_archive)}; rm -f {shlex.quote(target_archive)}"
+                        f"if docker volume inspect {shlex.quote(target_volume)} >/dev/null 2>&1; then exit 43; fi; "
+                        f"docker volume create {shlex.quote(target_volume)} >/dev/null && "
+                        f"mount=$(docker volume inspect -f '{{{{.Mountpoint}}}}' {shlex.quote(target_volume)}) && "
+                        f"tar -C \"$mount\" -xzf {shlex.quote(target_archive)} && "
+                        f"tar -C \"$mount\" -dzf {shlex.quote(target_archive)} && rm -f {shlex.quote(target_archive)}"
                     )
                     code, output = target_ssh.run(restore, timeout=3600)
                     if code:
