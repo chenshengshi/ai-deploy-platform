@@ -241,6 +241,21 @@ def central_build_and_distribute(
 
 
         ensure_context_ignore(source_root)
+        # A user-supplied Dockerfile is still authoritative.  The generic
+        # context hardening above excludes dist/build trees to keep ordinary
+        # source contexts small, but that rule must not hide an artifact that
+        # the project's own Dockerfile explicitly copies (for example
+        # ``COPY dist/ /usr/share/nginx/html/``).
+        if build_type != "compose":
+            primary_dockerfile = Path(work) / str(build_file or "")
+            if primary_dockerfile.is_file():
+                restored_inputs = ensure_generated_copy_inputs(source_root, primary_dockerfile)
+                if restored_inputs:
+                    log(
+                        deployment.id,
+                        "[构建上下文] 项目 Dockerfile 明确引用的源码产物已从默认忽略规则中恢复："
+                        + "、".join(restored_inputs) + "。\n",
+                    )
         node_built_contexts: set[str] = set()
         maven_built_contexts: set[str] = set()
         persistent_dependency_root = Path(builder_root) / "projects" / project.slug / "dependencies"

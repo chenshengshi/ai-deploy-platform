@@ -85,6 +85,19 @@ class DeploymentBuildRepairTests(unittest.TestCase):
             self.assertIn("!web/dist/**", rules)
             self.assertGreater(rules.index("!web/dist/**"), rules.index("web/dist"))
 
+    def test_repository_dockerfile_dist_copy_is_reincluded_after_context_hardening(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "dist").mkdir()
+            dockerfile = root / "Dockerfile"
+            dockerfile.write_text("FROM nginx:alpine\nCOPY dist/ /usr/share/nginx/html/\n", encoding="utf-8")
+            ensure_context_ignore(root)
+            added = ensure_generated_copy_inputs(root, dockerfile)
+            rules = (root / ".dockerignore").read_text(encoding="utf-8").splitlines()
+        self.assertIn("!dist/**", rules)
+        self.assertGreater(rules.index("!dist/**"), rules.index("dist"))
+        self.assertIn("!dist/**", added)
+
     def test_copy_failure_from_repository_dockerfile_is_source_issue(self):
         result = _copy_failure_diagnosis(
             '[AI规划] {"build_file":"Dockerfile"}\n'
