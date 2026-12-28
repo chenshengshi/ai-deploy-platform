@@ -377,7 +377,7 @@ def deployment_view(
             "port": replica.host_port, "primary": False,
         } for replica in replica_rows)
     publisher_label = item.publisher_label or (
-        (project.external_publisher_name or project.external_source_name) if project else ""
+        (project.external_source_name or project.external_publisher_name) if project else ""
     )
     data.update({
         "project_name": project.name if project else "未知项目",

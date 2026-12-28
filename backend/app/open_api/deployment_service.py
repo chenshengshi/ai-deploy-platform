@@ -76,7 +76,7 @@ def run_archive_deployment(job_id: str, user_id: str) -> None:
                 DeployIn(node_id=job.node_id),
                 db,
                 user,
-                publisher_label=(project.external_publisher_name or project.external_source_name),
+                publisher_label=(project.external_source_name or project.external_publisher_name),
             )
             job.deployment_id = deployment.id
             job.status, job.stage = "queued", "已进入发布队列"
@@ -114,7 +114,7 @@ def run_source_deployment(job_id: str, user_id: str) -> None:
                 DeployIn(node_id=job.node_id),
                 db,
                 user,
-                publisher_label=(project.external_publisher_name or project.external_source_name),
+                publisher_label=(project.external_source_name or project.external_publisher_name),
             )
             job.deployment_id = deployment.id
             job.status, job.stage = "queued", "已进入发布队列"

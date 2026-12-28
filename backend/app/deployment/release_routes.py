@@ -179,7 +179,7 @@ def _deployment_list_item(item: Deployment, projects: dict[str, Project], nodes:
     requester = (requesters or {}).get(item.requested_by)
     node_address = (node.public_address or node.host) if node else ""
     publisher_label = item.publisher_label or (
-        (project.external_publisher_name or project.external_source_name) if project else ""
+        (project.external_source_name or project.external_publisher_name) if project else ""
     )
     return {
         "id": item.id,
