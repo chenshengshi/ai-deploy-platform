@@ -7231,6 +7231,7 @@ function AuditSettings() {
             ? <input type="datetime-local" value={timeTo} onChange={(e) => setTimeTo(e.target.value)} aria-label="结束时间" />
             : <input type="datetime-local" value={timeFrom} onChange={(e) => setTimeFrom(e.target.value)} aria-label="开始时间" />}
           {timeOperator === "between" && <><span>至</span><input type="datetime-local" value={timeTo} onChange={(e) => setTimeTo(e.target.value)} aria-label="结束时间" /></>}
+          <button className="primary" onClick={() => { setPage(1); load(1); }}>确定</button>
           <button className="ghost" onClick={() => { setPage(1); setQuery(""); setTimeFrom(""); setTimeTo(""); load(1, { query: "", timeFrom: "", timeTo: "" }); }}>重置</button>
         </div>
       </div>
