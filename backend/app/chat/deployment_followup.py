@@ -7,6 +7,7 @@ import json
 import re
 import shlex
 from datetime import datetime, timezone
+from pathlib import Path
 
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
@@ -20,7 +21,33 @@ from ..models import DeployStatus, Deployment, DeploymentSettings, Node, Project
 from ..ssh import SSHNode
 
 
-def _copy_failure_diagnosis(evidence: str) -> dict | None:
+def _dockerignore_excludes(dockerignore: Path, relative_path: str) -> bool:
+    """Conservatively detect an explicit .dockerignore rule for one artifact."""
+    if not dockerignore.is_file():
+        return False
+    target = relative_path.strip("/")
+    try:
+        rules = dockerignore.read_text(encoding="utf-8", errors="ignore").splitlines()
+    except OSError:
+        return False
+    excluded = False
+    for raw in rules:
+        rule = raw.strip()
+        if not rule or rule.startswith("#"):
+            continue
+        if rule.startswith("!"):
+            if target == rule[1:].strip("/") or target.startswith(rule[1:].strip("/") + "/"):
+                excluded = False
+            continue
+        normalized = rule.rstrip("/").lstrip("./")
+        if normalized in {"*", "**", target} or normalized.endswith("/" + target) or (
+            normalized.startswith("**/") and target == normalized[3:]
+        ):
+            excluded = True
+    return excluded
+
+
+def _copy_failure_diagnosis(evidence: str, source_path: str | None = None) -> dict | None:
     """Classify a missing Docker COPY input from the actual build evidence."""
     if not re.search(r"COPY failed:.*(?:not found in build context|excluded by \.dockerignore)", evidence, re.I | re.S):
         return None
@@ -31,6 +58,39 @@ def _copy_failure_diagnosis(evidence: str) -> dict | None:
     generated_dockerfile = bool(re.search(
         r"(?:平台生成|\.yunzhou(?:\.ai)?\.)[^\r\n]*(?:Dockerfile|dockerfile)", evidence, re.I
     ))
+    artifact = None
+    ignored = False
+    if source_path:
+        try:
+            root = Path(source_path)
+            artifact = root / missing_path
+            ignored = _dockerignore_excludes(root / ".dockerignore", missing_path)
+        except (OSError, ValueError):
+            artifact = None
+    if artifact is not None and artifact.exists() and not ignored and not generated_dockerfile:
+        return {
+            "source": "system",
+            "summary": f"源码目录中已存在“{missing_path}”，但构建时没有把它纳入 Docker 构建上下文。",
+            "advice": "平台将核对源码根目录、Dockerfile 所在目录和构建上下文，避免把已有产物误判为缺失；源码无需重复上传。",
+            "scope": "platform",
+            "confidence": "high",
+            "evidence": [evidence_line[:500], f"源码已找到：{artifact}"],
+            "retry_safe": True,
+            "fix_plan": ["校正 Dockerfile 与构建上下文的相对目录", "确认 .dockerignore 未排除该产物", "重新构建并验证访问"],
+            "next_step": "平台先修正构建上下文后重试；若仍失败，再显示具体的源码或忽略规则问题。",
+        }
+    if artifact is not None and artifact.exists() and ignored and not generated_dockerfile:
+        return {
+            "source": "system",
+            "summary": f"源码目录中存在“{missing_path}”，但 .dockerignore 将它排除在 Docker 构建上下文之外。",
+            "advice": f"请调整源码包中的 .dockerignore，取消对“{missing_path}”的排除或增加例外规则，然后重新发布。",
+            "scope": "source",
+            "confidence": "high",
+            "evidence": [evidence_line[:500], f"源码已找到且被 .dockerignore 排除：{artifact}"],
+            "retry_safe": False,
+            "fix_plan": [f"修改 .dockerignore，放行 {missing_path}", "重新上传或拉取源码", "重新发布并验证启动与访问"],
+            "next_step": "这是项目构建配置问题，平台不会擅自覆盖 .dockerignore。",
+        }
     if generated_dockerfile:
         return {
             "source": "system",
@@ -185,7 +245,7 @@ def deployment_ai_followup_service(item_id: str, db: Session, user: User):
             "fix_plan": ["修复平台内部变量引用", "部署平台修复", "重新发布并验证原项目"],
             "next_step": "平台修复完成后重新发布；无需修改项目源码或数据库配置。",
         }
-    elif (copy_failure := _copy_failure_diagnosis(combined_evidence)):
+    elif (copy_failure := _copy_failure_diagnosis(combined_evidence, getattr(project, "source_path", None))):
         result = copy_failure
     else:
         try:

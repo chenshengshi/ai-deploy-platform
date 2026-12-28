@@ -103,6 +103,32 @@ class DeploymentBuildRepairTests(unittest.TestCase):
         self.assertEqual(result["scope"], "platform")
         self.assertTrue(result["retry_safe"])
 
+    def test_copy_failure_existing_artifact_is_context_issue(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "dist").mkdir()
+            result = _copy_failure_diagnosis(
+                "[AI规划] {\"build_file\":\"Dockerfile\"}\n"
+                "COPY failed: file not found in build context or excluded by .dockerignore: stat dist/: file does not exist",
+                str(root),
+            )
+        self.assertEqual(result["scope"], "platform")
+        self.assertTrue(result["retry_safe"])
+        self.assertIn("已存在", result["summary"])
+
+    def test_copy_failure_existing_artifact_excluded_by_dockerignore_is_source_config(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "dist").mkdir()
+            (root / ".dockerignore").write_text("dist/\n", encoding="utf-8")
+            result = _copy_failure_diagnosis(
+                "COPY failed: file not found in build context or excluded by .dockerignore: stat dist/: file does not exist",
+                str(root),
+            )
+        self.assertEqual(result["scope"], "source")
+        self.assertFalse(result["retry_safe"])
+        self.assertIn("dockerignore", result["summary"])
+
 
 if __name__ == "__main__":
     unittest.main()
