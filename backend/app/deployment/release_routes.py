@@ -152,9 +152,14 @@ def _deploy(
         raise HTTPException(409, f"该项目在此服务器已有进行中的部署任务（{active.id[:8]}），请等待完成或先停止该任务")
     validate_external_integrations_for_deploy(project, node)
     plan = make_deployment_plan(project, node, db, allocate_port=True)
+    # An external project keeps its source identity on every release.  The
+    # platform user who clicked Publish is returned separately as the actor
+    # ("系统管理员代发"), so a stale/manual publisher label must not hide the
+    # workshop origin.
+    source_label = (project.external_source_name or project.external_publisher_name or "").strip()
     item = Deployment(
         project_id=project.id, node_id=node.id, requested_by=user.id,
-        publisher_label=publisher_label.strip()[:100],
+        publisher_label=(source_label or publisher_label.strip())[:100],
         status=DeployStatus.queued, trigger=trigger, host_port=plan["host_port"],
         log_text=(log_prefix + plan_log(plan)),
     )
@@ -178,8 +183,10 @@ def _deployment_list_item(item: Deployment, projects: dict[str, Project], nodes:
     project, node = projects.get(item.project_id), nodes.get(item.node_id)
     requester = (requesters or {}).get(item.requested_by)
     node_address = (node.public_address or node.host) if node else ""
-    publisher_label = item.publisher_label or (
-        (project.external_source_name or project.external_publisher_name) if project else ""
+    publisher_label = (
+        (project.external_source_name or project.external_publisher_name).strip()
+        if project and (project.external_source_name or project.external_publisher_name)
+        else item.publisher_label
     )
     return {
         "id": item.id,

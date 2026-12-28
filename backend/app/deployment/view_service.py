@@ -376,8 +376,14 @@ def deployment_view(
             "name": replica.container_name, "url": f"http://{node.host}:{replica.host_port}",
             "port": replica.host_port, "primary": False,
         } for replica in replica_rows)
-    publisher_label = item.publisher_label or (
-        (project.external_source_name or project.external_publisher_name) if project else ""
+    # External origin is authoritative for display.  ``requested_by`` remains
+    # the real platform actor and the UI renders it as “管理员代发”.  This
+    # also normalizes older records whose stored label was accidentally set to
+    # “系统管理员”.
+    publisher_label = (
+        (project.external_source_name or project.external_publisher_name).strip()
+        if project and (project.external_source_name or project.external_publisher_name)
+        else item.publisher_label
     )
     data.update({
         "project_name": project.name if project else "未知项目",
